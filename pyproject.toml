@@ -1,0 +1,10 @@
+[project]
+name = "projet-backtesting-crypo-strats"
+version = "0.1.0"
+requires-python = ">=3.9"
+dependencies = [
+    "pycoingecko>=3.2.0",
+    "pytest>=8.4.2",
+    "python-binance>=1.0.37",
+    "responses>=0.26.3",
+]
