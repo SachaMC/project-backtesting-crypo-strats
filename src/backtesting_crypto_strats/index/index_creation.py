@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from ..data.data_load import DataLoad
-from ..exceptions import MarketCapHistoryError, MissingDataError
+from src.backtesting_crypto_strats.data.data_loader.data_load import DataLoad
+from src.backtesting_crypto_strats.exceptions import MarketCapHistoryError, MissingDataError
 
 
 MIN_THEME_ASSETS = 5 # taille minimale d'un thème dans l'univers

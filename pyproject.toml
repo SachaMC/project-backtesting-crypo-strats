@@ -7,4 +7,5 @@ dependencies = [
     "pytest>=8.4.2",
     "python-binance>=1.0.37",
     "responses>=0.26.3",
+    "streamlit>=1.50.0",
 ]

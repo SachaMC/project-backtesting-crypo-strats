@@ -3,16 +3,16 @@ from __future__ import annotations
 
 import logging
 
-from .data_load import DataLoad
-from ..exceptions import APIRateLimitError, DataSourceError
+from backtesting_crypto_strats.data.data_loader.data_loader import DataLoader
+from backtesting_crypto_strats.exceptions import APIRateLimitError, DataSourceError
 
 logger = logging.getLogger(__name__)
 
 
-class FallbackData(DataLoad):
+class FallbackData(DataLoader):
     """Interroge `primary` ; à la première erreur d'API, passe sur `backup`."""
 
-    def __init__(self, primary: DataLoad, backup: DataLoad):
+    def __init__(self, primary: DataLoader, backup: DataLoader):
         self.primary = primary
         self.backup = backup
         self.used_backup = False

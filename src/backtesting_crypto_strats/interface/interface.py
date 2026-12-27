@@ -8,7 +8,8 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
-from src.backtesting_crypto_strats.data.csv_data import CSVData
+from backtesting_crypto_strats.data.data_loader.csv_loader import CSVLoader
+from backtesting_crypto_strats.data.data_loader.api_loader import APILoader
 from src.backtesting_crypto_strats.exceptions import (DataSourceError, MarketCapHistoryError,
                                                       MissingDataError, UnknownThemeError)
 from src.backtesting_crypto_strats.index.index_creation import IndexCreation
@@ -21,8 +22,8 @@ st.set_page_config(page_title="Indices crypto", page_icon=":material/monitoring:
 @st.cache_resource(show_spinner="Récupération via l'API (plusieurs minutes)...")
 def fetch_once(folder: str) -> None:
     """Exécutée une seule fois tant que l'application tourne (résultat mis en cache)."""
-    from src.backtesting_crypto_strats.data.binance_data import BinanceData
-    from src.backtesting_crypto_strats.data.coingecko_data import CoinGeckoData
+    from backtesting_crypto_strats.data.api_downloader.binance_data import BinanceData
+    from backtesting_crypto_strats.data.api_downloader.coingecko_data import CoinGeckoData
 
     live = CoinGeckoData(cache_dir=folder)
     paths = live.fetch_and_save_all()
@@ -46,7 +47,7 @@ CANDIDATE_THEMES = ["layer-1", "layer-2", "smart-contract-platform",
 
 def fetch_themes(folder: str) -> None:
     """Récupère via l'API les thèmes candidats absents des CSV."""
-    from src.backtesting_crypto_strats.data.coingecko_data import CoinGeckoData
+    from backtesting_crypto_strats.data.api_downloader.coingecko_data import CoinGeckoData
 
     live = CoinGeckoData(cache_dir=folder)
     for theme in CANDIDATE_THEMES:
@@ -61,7 +62,7 @@ def fetch_themes(folder: str) -> None:
 def load_data(folder: str):
     """Lit les CSV une seule fois ; le cache est vidé après un chargement API."""
     path = Path(folder)
-    source = CSVData(path)
+    source = CSVLoader(path)
     universe = source.get_universe()
     ids = universe["coin_id"].tolist()
     caps = source.get_market_caps(ids)
@@ -178,7 +179,7 @@ with tab_index:
                         fetch_themes(str(data_dir))
                     load_data.clear()
                     themes = load_data(str(data_dir))[4]
-                eligible = IndexCreation(CSVData(data_dir)).get_eligible_themes(caps, list(themes))
+                eligible = IndexCreation(CSVLoader(data_dir)).get_eligible_themes(caps, list(themes))
                 names = dict(zip(categories["category_id"], categories["name"]))
                 if eligible:
                     theme = st.selectbox(
@@ -209,7 +210,7 @@ with tab_index:
                            width="stretch", disabled=not ready)
 
     if create:
-        creator = IndexCreation(CSVData(data_dir))
+        creator = IndexCreation(CSVLoader(data_dir))
         try:
             quant_prices = prices
             if has_market or has_theme:
