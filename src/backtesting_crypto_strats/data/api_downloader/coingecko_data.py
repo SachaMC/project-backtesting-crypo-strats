@@ -10,8 +10,10 @@ from pycoingecko import CoinGeckoAPI
 
 from src.backtesting_crypto_strats.data.api_downloader.api_data import APIData
 from src.backtesting_crypto_strats.decorators import rate_limit, retry
-from src.backtesting_crypto_strats.exceptions import (MarketCapHistoryError,
-                                                  MissingDataError, UnknownThemeError)
+from src.backtesting_crypto_strats.exceptions import MarketCapHistoryError, MissingDataError, UnknownThemeError
+from src.backtesting_crypto_strats.utils import _yesterday
+
+
 logger = logging.getLogger(__name__)
 
 MAX_MARKET_CAP_DAYS = 365  # limite d'historique de l'API Demo / publique CoinGecko
@@ -168,7 +170,7 @@ class CoinGeckoData(APIData):
         return s
 
     def _window_start(self) -> pd.Timestamp:
-        return self._yesterday() - pd.Timedelta(days=MAX_MARKET_CAP_DAYS - 2)
+        return _yesterday() - pd.Timedelta(days=MAX_MARKET_CAP_DAYS - 2)
 
     def _store_market_cap(self, s: pd.Series) -> None:
         others = self._cache.drop(columns=s.name, errors="ignore")
@@ -179,7 +181,7 @@ class CoinGeckoData(APIData):
         """Met à jour l'historique ; l'enregistre et le renvoie seulement s'il est complet."""
         if coin_id in self._rejected:
             return None
-        start, end = self._window_start(), self._yesterday()
+        start, end = self._window_start(), _yesterday()
         old = self._load_cached_series(coin_id)
         full, changed = old, False
 

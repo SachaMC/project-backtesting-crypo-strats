@@ -13,6 +13,8 @@ from binance.exceptions import BinanceAPIException
 from src.backtesting_crypto_strats.data.api_downloader.api_data import APIData
 from src.backtesting_crypto_strats.decorators import rate_limit, retry
 from src.backtesting_crypto_strats.exceptions import APIRateLimitError, DataSourceError, MissingDataError
+from src.backtesting_crypto_strats.utils import _yesterday, _to_timestamp, _to_ms
+
 
 logger = logging.getLogger(__name__)
 
@@ -85,18 +87,14 @@ class BinanceData(APIData):
                         frequency: str) -> tuple[pd.Timestamp, pd.Timestamp, bool]:
 
         daily = frequency in DAILY_OR_COARSER
-        start = cls._to_timestamp(start_date, normalize=daily)
+        start = _to_timestamp(start_date, normalize=daily)
         if end_date is None:
-            end = cls._yesterday() if daily else pd.Timestamp.now(tz="UTC").tz_localize(None)
+            end = _yesterday() if daily else pd.Timestamp.now(tz="UTC").tz_localize(None)
         else:
-            end = cls._to_timestamp(end_date, normalize=daily)
+            end = _to_timestamp(end_date, normalize=daily)
         if end < start:
             raise ValueError("end_date doit être postérieure ou égale à start_date.")
         return start, end, daily
-
-    @staticmethod
-    def _to_ms(ts: pd.Timestamp) -> int:
-        return int(ts.tz_localize("UTC").timestamp() * 1000)
 
     @staticmethod
     def _validate_inputs(tickers: list[str], frequency: str) -> list[str]:
@@ -151,8 +149,8 @@ class BinanceData(APIData):
                 "get_historical_klines",
                 symbol=symbol,
                 interval=frequency,
-                start_str=self._to_ms(start),
-                end_str=self._to_ms(end),
+                start_str=_to_ms(start),
+                end_str=_to_ms(end),
             )
         except APIRateLimitError:
             raise

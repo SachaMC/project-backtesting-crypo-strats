@@ -10,8 +10,9 @@ import datetime
 from binance.client import Client
 from pycoingecko import CoinGeckoAPI
 
-from backtesting_crypto_strats.decorators import rate_limit, retry
-from backtesting_crypto_strats.exceptions import DataSourceError
+from src.backtesting_crypto_strats.decorators import rate_limit, retry
+from src.backtesting_crypto_strats.exceptions import DataSourceError
+from src.backtesting_crypto_strats.utils import _yesterday, _to_timestamp
 
 
 class APIData(ABC):
@@ -38,20 +39,7 @@ class APIData(ABC):
         """Point de passage unique des appels API : rate limit + retry."""
         return self._call(endpoint, **kwargs)
 
-    # ------------------------------------------------------------ outils
-    @staticmethod
-    def _yesterday() -> pd.Timestamp:
-        """Retourne la date d'hier à minuit UTC (sans fuseau horaire)."""
-        today = pd.Timestamp.now(tz="UTC").tz_localize(None).normalize()
-        return today - pd.Timedelta(days=1)
 
-    @staticmethod
-    def _to_timestamp(dt: datetime | str | pd.Timestamp, normalize: bool) -> pd.Timestamp:
-        """Convertit une date en Timestamp UTC sans fuseau."""
-        ts = pd.Timestamp(dt)
-        if ts.tzinfo is not None:
-            ts = ts.tz_convert("UTC").tz_localize(None)
-        return ts.normalize() if normalize else ts
 
     # ------------------------------------------------------------- cache
     def _load_cache_file(self) -> pd.DataFrame:

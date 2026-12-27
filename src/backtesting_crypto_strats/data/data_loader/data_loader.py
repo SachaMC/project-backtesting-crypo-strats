@@ -58,12 +58,3 @@ class DataLoader(ABC):
             return universe
         members = self.get_theme_members(category_id)
         return universe[universe["coin_id"].isin(members["coin_id"])].reset_index(drop=True)
-
-    # --- utilitaires
-    @staticmethod
-    def _to_timestamp(dt) -> pd.Timestamp:
-        """Date quelconque -> Timestamp sans fuseau, à minuit UTC."""
-        ts = pd.Timestamp(dt)
-        if ts.tzinfo is not None:
-            ts = ts.tz_convert("UTC").tz_localize(None)
-        return ts.normalize()
