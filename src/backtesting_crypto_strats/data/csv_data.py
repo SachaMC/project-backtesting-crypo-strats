@@ -1,0 +1,97 @@
+"""Source de données locale : relit les CSV exportés par CoinGeckoData (aucun appel API)."""
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+import pandas as pd
+
+from .data_load import DataLoad
+from ..exceptions import DataSourceError, MissingDataError, UnknownThemeError
+
+MAX_MARKET_CAP_DAYS = 365
+
+
+class CSVData(DataLoad):
+    """Mêmes méthodes et mêmes formats que la source en direct."""
+
+    def __init__(self, data_dir="data_cache"):
+        self.data_dir = Path(data_dir)
+        if not self.data_dir.is_dir():
+            raise MissingDataError(f"Dossier introuvable : {self.data_dir}")
+
+    # ----------------------------------------------------------- lecture
+    def _read(self, filename: str, **kwargs) -> pd.DataFrame:
+        path = self.data_dir / filename
+        if not path.exists():
+            raise MissingDataError(f"Fichier manquant : {path}")
+        try:
+            df = pd.read_csv(path, **kwargs)
+        except (OSError, ValueError) as exc:
+            raise DataSourceError(f"Lecture impossible de {path} : {exc}") from exc
+        if df.empty:
+            raise MissingDataError(f"Fichier vide : {path}")
+        return df
+
+    def _files(self, name: str) -> list[str]:
+        """name.csv et les exports par thème name_<thème>.csv."""
+        paths = [*self.data_dir.glob(f"{name}.csv"), *self.data_dir.glob(f"{name}_*.csv")]
+        if not paths:
+            raise MissingDataError(f"Aucun fichier {name}*.csv dans {self.data_dir}")
+        return [p.name for p in sorted(paths)]
+
+    def _complete_caps(self) -> pd.DataFrame:
+        """Coins couvrant toute la fenêtre qui finit à la dernière date du fichier."""
+        caps = self._read("market_caps.csv", index_col=0, parse_dates=True).sort_index()
+        end = caps.index.max()
+        start = end - pd.Timedelta(days=MAX_MARKET_CAP_DAYS - 2)
+        keep = [c for c in caps.columns
+                if caps[c].first_valid_index() is not None
+                and caps[c].first_valid_index() <= start
+                and caps[c].last_valid_index() >= end]
+        return caps.loc[start:end, keep]
+
+    # --------------------------------------------------------- interface
+    def get_universe(self) -> pd.DataFrame:
+        frames = [self._read(f) for f in self._files("universe")]
+        universe = pd.concat(frames).drop_duplicates("coin_id")
+        universe = universe[universe["coin_id"].isin(self._complete_caps().columns)]
+        if universe.empty:
+            raise MissingDataError("Aucun coin avec un historique de market cap complet.")
+        return universe.sort_values("volume_usd", ascending=False).reset_index(drop=True)
+
+    def get_categories(self) -> pd.DataFrame:
+        return self._read("categories.csv")
+
+    def get_theme_members(self, category_id: str) -> pd.DataFrame:
+        if category_id not in set(self.get_categories()["category_id"]):
+            raise UnknownThemeError(f"Thème inconnu : {category_id}")
+        return self._read(f"theme_members_{category_id}.csv")
+
+    def get_market_caps(self, coin_ids: list[str]) -> pd.DataFrame:
+        caps = self._complete_caps()
+        found = [c for c in coin_ids if c in caps.columns]
+        if not found:
+            raise MissingDataError("Aucune market cap disponible pour ces coins.")
+        return caps[found]
+
+    def get_prices(self, coin_ids: list[str], start: datetime,
+                   end: datetime | None = None) -> pd.DataFrame:
+        prices = None
+        for f in self._files("prices"):
+            df = self._read(f, index_col=0, parse_dates=True)
+            prices = df if prices is None else prices.combine_first(df)
+
+        missing = [c for c in coin_ids if c not in prices.columns]
+        if missing:
+            raise MissingDataError(f"Pas de prix pour : {missing}")
+
+        start = self._to_timestamp(start)
+        end = prices.index.max() if end is None else self._to_timestamp(end)
+        if start < prices.index.min():
+            raise MissingDataError(f"Les prix commencent le {prices.index.min().date()}.")
+
+        result = prices.sort_index().loc[start:end, coin_ids]
+        if result.empty:
+            raise MissingDataError("Aucun prix sur la période demandée.")
+        return result

@@ -3,10 +3,8 @@ from typing import Any, Dict, List, Optional
 
 from binance.client import Client
 
-from src.backtesting_crypto_strats.data.data_load import DataLoad
 
-
-class BinanceData(DataLoad):
+class BinanceData():
     """Class for loading historical market data from the Binance API."""
 
     VALID_FREQUENCIES = {
