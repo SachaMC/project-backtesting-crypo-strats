@@ -17,8 +17,9 @@ from typing import List, Optional
 
 import pandas as pd
 
+from binance.client import Client
 
-class DataLoad(ABC):
+class DataLoader(ABC):
     """Classe mère abstraite des sources de données."""
 
     # --- méthodes abstraites
@@ -37,6 +38,17 @@ class DataLoad(ABC):
     @abstractmethod
     def get_market_caps(self, coin_ids: List[str]) -> pd.DataFrame:
         """Market caps quotidiennes (USD). Index = date, colonnes = coin_id."""
+
+    @abstractmethod
+    def get_historical_prices(self,
+                              coin_ids: list[str],
+                              start: datetime,
+                              end: datetime | None = None,
+                              frequency: str = Client.KLINE_INTERVAL_1DAY,
+                              save: bool = True,
+                              ) -> pd.DataFrame:
+        """Prix de clôture Binance. Index = date, colonnes = coin_id."""
+        pass
 
     # --- méthode concrète partagée
     def get_theme_universe(self, category_id: Optional[str] = None) -> pd.DataFrame:

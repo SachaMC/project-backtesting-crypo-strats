@@ -6,13 +6,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from .data_load import DataLoad
-from ..exceptions import DataSourceError, MissingDataError, UnknownThemeError
+from backtesting_crypto_strats.data.data_loader.data_loader import DataLoader
+from backtesting_crypto_strats.exceptions import DataSourceError, MissingDataError, UnknownThemeError
 
 MAX_MARKET_CAP_DAYS = 365
 
 
-class CSVData(DataLoad):
+class CSVLoader(DataLoader):
     """Mêmes méthodes et mêmes formats que la source en direct."""
 
     def __init__(self, data_dir="data_cache"):
@@ -37,7 +37,7 @@ class CSVData(DataLoad):
         """name.csv et les exports par thème name_<thème>.csv."""
         paths = [*self.data_dir.glob(f"{name}.csv"), *self.data_dir.glob(f"{name}_*.csv")]
         if not paths:
-            raise MissingDataError(f"Aucun fichier {name}*.csv dans {self.data_dir}")
+            raise MissingDataError(f"Aucun fichier {name}.csv dans {self.data_dir}")
         return [p.name for p in sorted(paths)]
 
     def _complete_caps(self) -> pd.DataFrame:
@@ -75,10 +75,10 @@ class CSVData(DataLoad):
             raise MissingDataError("Aucune market cap disponible pour ces coins.")
         return caps[found]
 
-    def get_prices(self, coin_ids: list[str], start: datetime,
+    def get_historical_prices(self, coin_ids: list[str], start: datetime,
                    end: datetime | None = None) -> pd.DataFrame:
         prices = None
-        for f in self._files("prices"):
+        for f in self._files("historical_prices"):
             df = self._read(f, index_col=0, parse_dates=True)
             prices = df if prices is None else prices.combine_first(df)
 
