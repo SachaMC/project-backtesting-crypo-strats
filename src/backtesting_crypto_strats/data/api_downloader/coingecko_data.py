@@ -3,43 +3,46 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
 from pycoingecko import CoinGeckoAPI
 
-from .data_load import DataLoad
-from ..decorators import rate_limit, retry
-from ..exceptions import (DataSourceError, MarketCapHistoryError,
-                          MissingDataError, UnknownThemeError)
-
+from src.backtesting_crypto_strats.data.api_downloader.api_data import APIData
+from src.backtesting_crypto_strats.decorators import rate_limit, retry
+from src.backtesting_crypto_strats.exceptions import (MarketCapHistoryError,
+                                                  MissingDataError, UnknownThemeError)
 logger = logging.getLogger(__name__)
 
 MAX_MARKET_CAP_DAYS = 365  # limite d'historique de l'API Demo / publique CoinGecko
 
+# Chemin vers la racine du projet et le dossier de cache
+PROJECT_ROOT = Path(__file__).resolve().parents[4]
+DEFAULT_CACHE_DIR = PROJECT_ROOT / "data_cache"
 
-class CoinGeckoData(DataLoad):
+
+class CoinGeckoData(APIData):
     """Ne fournit que les coins dont l'historique de market cap est complet."""
 
-    def __init__(self, cache_dir="data_cache", quote="USDC", api_key: str | None = None):
-        api_key = api_key or os.getenv("COINGECKO_API_KEY")
-        if api_key:
-            self._client = CoinGeckoAPI(demo_api_key=api_key)
-            calls_per_min = 30
-        else:
-            self._client = CoinGeckoAPI()  # API publique sans clé
-            calls_per_min = 5
+    def __init__(self,
+                 cache_dir : str | Path = DEFAULT_CACHE_DIR,
+                 quote="USDC",
+                 api_key: str | None = None) -> None:
+
+        self._api_key = api_key or os.getenv("COINGECKO_API_KEY")
+        self.calls_per_min = 30 if self._api_key else 5
 
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        self.caps_path = self.cache_dir / "market_caps.csv"
-        if self.caps_path.exists():
-            self._caps = pd.read_csv(self.caps_path, index_col=0, parse_dates=True)
-        else:
-            self._caps = pd.DataFrame(index=pd.DatetimeIndex([], name="date"))
+        self.cache_path = self.cache_dir / "market_cache.csv"
+        self._cache = self._load_cache_file()
+
+        #if self.cache_path.exists():
+        #    self._cache = pd.read_csv(self.cache_path, index_col=0, parse_dates=True)
+        #else:
+        #    self._cache = pd.DataFrame(index=pd.DatetimeIndex([], name="date"))
         self.quote = quote
-        self._call = rate_limit(calls_per_min)(self._raw_call)
+        self._call = rate_limit(self.calls_per_min)(self._raw_call)
 
         # mémoire de l'exécution en cours
         self._rejected: set[str] = set()
@@ -48,6 +51,14 @@ class CoinGeckoData(DataLoad):
         self._members: dict[str, pd.DataFrame] = {}
 
     # ---------------------------------------------------------- appel API
+    @property
+    def _client(self):
+        if self._api_key is None:
+            self.client = CoinGeckoAPI()
+        else:
+            self.client = CoinGeckoAPI(demo_api_key=self._api_key)
+        return self.client
+
     def _raw_call(self, endpoint: str, **kwargs):
         return getattr(self._client, endpoint)(**kwargs)
 
@@ -156,31 +167,20 @@ class CoinGeckoData(DataLoad):
         s.name = coin_id
         return s
 
-    @staticmethod
-    def _yesterday() -> pd.Timestamp:
-        today = pd.Timestamp.now(tz="UTC").tz_localize(None).normalize()
-        return today - pd.Timedelta(days=1)
-
     def _window_start(self) -> pd.Timestamp:
         return self._yesterday() - pd.Timedelta(days=MAX_MARKET_CAP_DAYS - 2)
 
-    def load_cached_market_cap(self, coin_id: str) -> pd.Series | None:
-        if coin_id not in self._caps.columns:
-            return None
-        s = self._caps[coin_id].dropna()
-        return s if not s.empty else None
-
     def _store_market_cap(self, s: pd.Series) -> None:
-        others = self._caps.drop(columns=s.name, errors="ignore")
-        self._caps = pd.concat([others, s], axis=1).sort_index()
-        self._caps.to_csv(self.caps_path, index_label="date")
+        others = self._cache.drop(columns=s.name, errors="ignore")
+        self._cache = pd.concat([others, s], axis=1).sort_index()
+        self._cache.to_csv(self.cache_path, index_label="date")
 
     def _full_history(self, coin_id: str) -> pd.Series | None:
         """Met à jour l'historique ; l'enregistre et le renvoie seulement s'il est complet."""
         if coin_id in self._rejected:
             return None
         start, end = self._window_start(), self._yesterday()
-        old = self.load_cached_market_cap(coin_id)
+        old = self._load_cached_series(coin_id)
         full, changed = old, False
 
         if old is None or old.index.max() < end:

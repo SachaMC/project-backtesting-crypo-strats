@@ -10,10 +10,15 @@ import pandas as pd
 from binance.client import Client
 from binance.exceptions import BinanceAPIException
 
-from ..decorators import rate_limit, retry
-from ..exceptions import APIRateLimitError, DataSourceError, MissingDataError
+from src.backtesting_crypto_strats.data.api_downloader.api_data import APIData
+from src.backtesting_crypto_strats.decorators import rate_limit, retry
+from src.backtesting_crypto_strats.exceptions import APIRateLimitError, DataSourceError, MissingDataError
 
 logger = logging.getLogger(__name__)
+
+# Chemin vers la racine du projet et le dossier de cache
+PROJECT_ROOT = Path(__file__).resolve().parents[4]
+DEFAULT_CACHE_DIR = PROJECT_ROOT / "data_cache"
 
 VALID_FREQUENCIES = {
     Client.KLINE_INTERVAL_1SECOND,
@@ -41,58 +46,39 @@ DAILY_OR_COARSER = {
 }
 
 
-class BinanceData:
+class BinanceData(APIData):
     """Charge et met en cache les prix de clôture historiques depuis Binance."""
 
     def __init__(self,
-                 cache_dir: str | Path = "data_cache",
+                 cache_dir: str | Path = DEFAULT_CACHE_DIR,
                  api_key: str | None = None,
                  api_secret: str | None = None,
-                 client: Client | None = None,
                  calls_per_min: int = 60,
                  ) -> None:
 
-        self._api_key = api_key or os.getenv("BINANCE_API_KEY")
-        self._api_secret = api_secret or os.getenv("BINANCE_API_SECRET")
-        self._client = client
+        self._api_key = api_key
+        self._api_secret = api_secret
+        self.call_per_min = calls_per_min
 
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        self.prices_path = self.cache_dir / "historical_prices.csv"
-        self._prices = self._load_cache_file()
-        self._call = rate_limit(calls_per_min)(self._raw_call)
+        self.cache_path = self.cache_dir / "historical_prices.csv"
+        self._cache = self._load_cache_file()
+
+        self._call = rate_limit(self.call_per_min)(self._raw_call)
         self._rejected: set[str] = set()
 
     # ---------------------------------------------------------- appel API
     @property
-    def client(self) -> Client:
+    def _client(self) -> Client:
         """Initialise le client Binance à la première requête."""
-        if self._client is None:
-            self._client = Client(api_key=self._api_key, api_secret=self._api_secret)
-        return self._client
-
-    def _raw_call(self, endpoint: str, **kwargs):
-        return getattr(self.client, endpoint)(**kwargs)
-
-    @retry(attempts=3, backoff=2.0)
-    def _safe_call(self, endpoint: str, **kwargs):
-        """Point de passage unique des appels Binance : rate limit + retry."""
-        return self._call(endpoint, **kwargs)
+        if self._api_key is None:
+            self.client = Client()
+        else:
+            self.client = Client(api_key=self._api_key, api_secret=self._api_secret)
+        return self.client
 
     # ------------------------------------------------------------ outils
-    @staticmethod
-    def _yesterday() -> pd.Timestamp:
-        today = pd.Timestamp.now(tz="UTC").tz_localize(None).normalize()
-        return today - pd.Timedelta(days=1)
-
-    @staticmethod
-    def _to_timestamp(dt: datetime | str | pd.Timestamp, normalize: bool) -> pd.Timestamp:
-        """Convertit une date en Timestamp UTC sans fuseau."""
-        ts = pd.Timestamp(dt)
-        if ts.tzinfo is not None:
-            ts = ts.tz_convert("UTC").tz_localize(None)
-        return ts.normalize() if normalize else ts
-
     @classmethod
     def _resolve_bounds(cls, start_date: datetime | str | pd.Timestamp,
                         end_date: datetime | str | pd.Timestamp | None,
@@ -129,40 +115,24 @@ class BinanceData:
         return cleaned
 
     # ------------------------------------------------------------- cache
-    def _load_cache_file(self) -> pd.DataFrame:
-        if not self.prices_path.exists():
-            return pd.DataFrame(index=pd.DatetimeIndex([], name="date"))
-        try:
-            df = pd.read_csv(self.prices_path, index_col=0, parse_dates=True)
-        except (OSError, ValueError) as exc:
-            raise DataSourceError(f"Lecture impossible de {self.prices_path} : {exc}") from exc
-        df.index = pd.DatetimeIndex(df.index, name="date")
-        return df.sort_index()
-
-    def load_cached_prices(self, symbol: str) -> pd.Series | None:
-        if symbol not in self._prices.columns:
-            return None
-        s = self._prices[symbol].dropna()
-        return s if not s.empty else None
-
     def _store_prices(self, data: pd.Series | pd.DataFrame) -> None:
         """Met à jour historical_prices.csv sans écraser les valeurs existantes."""
         new_df = data.to_frame() if isinstance(data, pd.Series) else data.copy()
         new_df.index = pd.DatetimeIndex(new_df.index, name="date")
-        if self._prices.empty:
-            self._prices = new_df.sort_index()
+        if self._cache.empty:
+            self._cache = new_df.sort_index()
         else:
             # combine_first conserve les valeurs déjà présentes et ne complète que les trous
-            self._prices = self._prices.combine_first(new_df).sort_index()
-        self._prices.index.name = "date"
-        self._prices.to_csv(self.prices_path, index_label="date")
+            self._cache = self._cache.combine_first(new_df).sort_index()
+        self._cache.index.name = "date"
+        self._cache.to_csv(self.cache_path, index_label="date")
 
     def save_prices(self, df: pd.DataFrame) -> Path:
         """Ajoute les prix de `df` dans historical_prices.csv sans écraser l'existant."""
         if df.empty:
             raise MissingDataError("Aucun prix à sauvegarder.")
         self._store_prices(df)
-        return self.prices_path
+        return self.cache_path
 
     # -------------------------------------------------------------- prix
     def fetch_price_history(
@@ -211,9 +181,7 @@ class BinanceData:
         return s
 
     @staticmethod
-    def _missing_ranges(
-        old: pd.Series | None, start: pd.Timestamp, end: pd.Timestamp
-    ) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    def _missing_ranges(old: pd.Series | None, start: pd.Timestamp, end: pd.Timestamp) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
         """Intervalles [début, fin] absents du cache pour un symbole."""
         if old is None:
             return [(start, end)]
@@ -229,7 +197,7 @@ class BinanceData:
     ) -> pd.Series | None:
         if symbol in self._rejected:
             return None
-        old = self.load_cached_prices(symbol)
+        old = self._load_cached_series(symbol)
         full, changed = old, False
 
         for r_start, r_end in self._missing_ranges(old, start, end):
@@ -285,4 +253,4 @@ if __name__ == "__main__":
         start_date=datetime(2025, 1, 1),
         end_date=datetime(2026, 1, 1),
     )
-    print(f"Sauvegardé -> {loader.prices_path} ({len(prices)} lignes, {len(prices.columns)} actifs)")
+    print(f"Sauvegardé -> {loader.cache_path} ({len(prices)} lignes, {len(prices.columns)} actifs)")
