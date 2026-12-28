@@ -66,5 +66,5 @@ class APILoader(DataLoader):
         """Prix de clôture Binance. Index = date, colonnes = coin_id."""
         tickers = self.coingecko.fetch_binance_tickers()
         symbols = tickers.set_index("coin_id")["binance_symbol"].reindex(coin_ids).dropna()
-        prices = self.binance.get_historical_prices(symbols.tolist(), start, end, frequency, save)
+        prices = self.binance.get_historical_prices(symbols.tolist(), start, end, frequency)
         return prices.rename(columns={symbol: coin for coin, symbol in symbols.items()})

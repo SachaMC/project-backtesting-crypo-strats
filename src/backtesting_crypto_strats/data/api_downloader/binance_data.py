@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 # Chemin vers la racine du projet et le dossier de cache
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_CACHE_DIR = PROJECT_ROOT / "data_cache"
+DEFAULT_HISTORY_DAYS = 800
 
 VALID_FREQUENCIES = {
     Client.KLINE_INTERVAL_1SECOND,
@@ -191,12 +192,12 @@ class BinanceData(APIData):
         return ranges
 
     def _update_symbol(
-        self, symbol: str, start: pd.Timestamp, end: pd.Timestamp, frequency: str, save: bool
+        self, symbol: str, start: pd.Timestamp, end: pd.Timestamp, frequency: str
     ) -> pd.Series | None:
         if symbol in self._rejected:
             return None
         old = self._load_cached_series(symbol)
-        full, changed = old, False
+        full = old
 
         for r_start, r_end in self._missing_ranges(old, start, end):
             try:
@@ -208,33 +209,26 @@ class BinanceData(APIData):
                     return None
                 continue
             full = new if full is None else full.combine_first(new)
-            changed = True
 
         if full is None or full.empty:
             return None
-        if changed:
-            full = full.sort_index()
-            if save:
-                self._store_prices(full)
+        full = full.sort_index()
         sliced = full.loc[start:end]
         return sliced if not sliced.empty else None
 
-    def get_historical_prices(
-        self,
-        tickers: list[str],
-        start_date: datetime | str | pd.Timestamp,
-        end_date: datetime | str | pd.Timestamp | None = None,
-        frequency: str = Client.KLINE_INTERVAL_1DAY,
-        save: bool = True,
-    ) -> pd.DataFrame:
-        """Retourne un DataFrame des prix de clôture (index = date, colonnes = actifs)."""
+    def get_historical_prices(self,
+                              tickers: list[str],
+                              start_date: datetime | str | pd.Timestamp,
+                              end_date: datetime | str | pd.Timestamp | None = None,
+                              frequency: str = Client.KLINE_INTERVAL_1DAY) -> pd.DataFrame:
+        """Retourne les prix de clôture (index = date, colonnes = actifs) sans écrire sur le disque."""
         symbols = self._validate_inputs(tickers, frequency)
         start, end, _ = self._resolve_bounds(start_date, end_date, frequency)
 
         series = []
         for i, symbol in enumerate(symbols, 1):
             logger.info("Prix %d/%d : %s", i, len(symbols), symbol)
-            s = self._update_symbol(symbol, start, end, frequency, save)
+            s = self._update_symbol(symbol, start, end, frequency)
             if s is not None:
                 series.append(s)
 
@@ -242,13 +236,24 @@ class BinanceData(APIData):
             raise MissingDataError("Aucun historique de prix récupéré.")
         return pd.concat(series, axis=1).sort_index()
 
+    # ------------------------------------------------------------- export
+    def fetch_and_save_all(
+                        self,
+                        tickers: list[str],
+                        start_date: datetime | str | pd.Timestamp | None = None,
+                        end_date: datetime | str | pd.Timestamp | None = None,
+                        frequency: str = Client.KLINE_INTERVAL_1DAY,
+                    ) -> Path:
+        """Récupère les historiques de prix de `tickers` et met à jour historical_prices.csv."""
+        if start_date is None:
+            start_date = _yesterday() - pd.Timedelta(days=DEFAULT_HISTORY_DAYS)
+        prices = self.get_historical_prices(tickers, start_date, end_date, frequency)
+        return self.save_prices(prices)
+
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     loader = BinanceData()
-    prices = loader.get_historical_prices(
-        tickers=["BTCUSDT", "ETHUSDT"],
-        start_date=datetime(2025, 1, 1),
-        end_date=datetime.today(),
-    )
-    print(f"Sauvegardé -> {loader.cache_path} ({len(prices)} lignes, {len(prices.columns)} actifs)")
+    ticker_path = "/Users/sachamace/Documents/#ECOLE/DAUPHINE/#M2 IEF/S1/Python POO/project-backtesting-crypo-strats/data_cache/universe.csv"
+    path = loader.fetch_and_save_all(tickers=pd.read_csv(ticker_path)["binance_symbol"].tolist())
+    print(f"Sauvegardé -> {path}")
