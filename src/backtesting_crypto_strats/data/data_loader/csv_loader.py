@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from backtesting_crypto_strats.data.data_loader.data_loader import DataLoader
-from backtesting_crypto_strats.exceptions import DataSourceError, MissingDataError, UnknownThemeError
+from src.backtesting_crypto_strats.data.data_loader.data_loader import DataLoader
+from src.backtesting_crypto_strats.exceptions import DataSourceError, MissingDataError, UnknownThemeError
+from src.backtesting_crypto_strats.utils import _to_timestamp
 
 MAX_MARKET_CAP_DAYS = 365
 
@@ -82,12 +83,16 @@ class CSVLoader(DataLoader):
             df = self._read(f, index_col=0, parse_dates=True)
             prices = df if prices is None else prices.combine_first(df)
 
+        # le cache est enregistré par symbole Binance : on revient aux coin_id
+        universe = pd.concat([self._read(f) for f in self._files("universe")])
+        prices = prices.rename(columns=dict(zip(universe["binance_symbol"], universe["coin_id"])))
+
         missing = [c for c in coin_ids if c not in prices.columns]
         if missing:
             raise MissingDataError(f"Pas de prix pour : {missing}")
 
-        start = self._to_timestamp(start)
-        end = prices.index.max() if end is None else self._to_timestamp(end)
+        start = _to_timestamp(start)
+        end = prices.index.max() if end is None else _to_timestamp(end)
         if start < prices.index.min():
             raise MissingDataError(f"Les prix commencent le {prices.index.min().date()}.")
 

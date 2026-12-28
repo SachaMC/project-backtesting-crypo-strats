@@ -8,249 +8,202 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
-from backtesting_crypto_strats.data.data_loader.csv_loader import CSVLoader
-from backtesting_crypto_strats.data.data_loader.api_loader import APILoader
-from src.backtesting_crypto_strats.exceptions import (DataSourceError, MarketCapHistoryError,
-                                                      MissingDataError, UnknownThemeError)
-from src.backtesting_crypto_strats.index.index_creation import IndexCreation
+from src.backtesting_crypto_strats.backtest.backtest import Backtest
+from src.backtesting_crypto_strats.data.data_loader.api_loader import APILoader
+from src.backtesting_crypto_strats.data.data_loader.csv_loader import CSVLoader
+from src.backtesting_crypto_strats.data.data_loader.fallback_data import FallbackData
+from src.backtesting_crypto_strats.strategy.contraintes import Constraints
+from src.backtesting_crypto_strats.strategy.selection import TopMarketCap, TopMomentum
+from src.backtesting_crypto_strats.strategy.strategy import Strategy
+from src.backtesting_crypto_strats.strategy.weighting import (
+    EqualWeighting, InverseVolatilityWeighting, MarketCapWeighting)
 
-ERRORS = (DataSourceError, MarketCapHistoryError, MissingDataError, UnknownThemeError, ValueError)
+THEMES = ["layer-1", "layer-2", "smart-contract-platform", "decentralized-finance-defi",
+          "artificial-intelligence", "meme-token", "gaming", "infrastructure",
+          "real-world-assets-rwa"]
+SELECTORS = {"Market cap": TopMarketCap, "Momentum 30 jours": TopMomentum}
+WEIGHTINGS = {"Équipondérée": EqualWeighting, "Market cap": MarketCapWeighting,
+              "Inverse de la volatilité": InverseVolatilityWeighting}
+ONE_DAY = pd.Timedelta(days=1)
 
 st.set_page_config(page_title="Indices crypto", page_icon=":material/monitoring:", layout="wide")
 
 
-@st.cache_resource(show_spinner="Récupération via l'API (plusieurs minutes)...")
-def fetch_once(folder: str) -> None:
-    """Exécutée une seule fois tant que l'application tourne (résultat mis en cache)."""
-    from backtesting_crypto_strats.data.api_downloader.binance_data import BinanceData
-    from backtesting_crypto_strats.data.api_downloader.coingecko_data import CoinGeckoData
-
-    live = CoinGeckoData(cache_dir=folder)
-    paths = live.fetch_and_save_all()
-    universe = pd.read_csv(paths["universe"])
-    symbols = dict(zip(universe["coin_id"], universe["binance_symbol"]))
-    data = BinanceData().get_historical_price(
-        list(symbols.values()),
-        live._window_start().to_pydatetime(),
-        live._yesterday().to_pydatetime())
-    prices = pd.DataFrame({
-        cid: pd.Series({c["timestamp"].replace(tzinfo=None): c["close"] for c in data[sym]},
-                       dtype=float)
-        for cid, sym in symbols.items()})
-    prices.sort_index().to_csv(live.cache_dir / "prices.csv", index_label="date")
+def make_source(folder: str) -> FallbackData:
+    """CSV s'ils couvrent la demande, sinon API."""
+    Path(folder).mkdir(parents=True, exist_ok=True)
+    return FallbackData(APILoader(cache_dir=folder), CSVLoader(folder))
 
 
-CANDIDATE_THEMES = ["layer-1", "layer-2", "smart-contract-platform",
-                    "decentralized-finance-defi", "artificial-intelligence",
-                    "meme-token", "gaming", "infrastructure", "real-world-assets-rwa"]
-
-
-def fetch_themes(folder: str) -> None:
-    """Récupère via l'API les thèmes candidats absents des CSV."""
-    from backtesting_crypto_strats.data.api_downloader.coingecko_data import CoinGeckoData
-
-    live = CoinGeckoData(cache_dir=folder)
-    for theme in CANDIDATE_THEMES:
-        if not (Path(folder) / f"theme_members_{theme}.csv").exists():
-            try:
-                live.save_csv(live.get_theme_members(theme), f"theme_members_{theme}")
-            except Exception as exc:
-                st.warning(f"Thème {theme} non récupéré : {exc}")
-
-
-@st.cache_data(show_spinner="Lecture des fichiers CSV...")
-def load_data(folder: str):
-    """Lit les CSV une seule fois ; le cache est vidé après un chargement API."""
-    path = Path(folder)
-    source = CSVLoader(path)
+@st.cache_data(show_spinner="Chargement (plusieurs minutes si les CSV sont absents)...")
+def load_base(folder: str):
+    """Univers, market caps et catégories ; exportés en CSV au premier chargement."""
+    source = make_source(folder)
+    files = ["universe.csv", "market_caps.csv", "categories.csv"]
+    if not all((Path(folder) / f).exists() for f in files):
+        source.primary.coingecko.fetch_and_save_all()
     universe = source.get_universe()
-    ids = universe["coin_id"].tolist()
-    caps = source.get_market_caps(ids)
-    prices = None
-    if (path / "prices.csv").exists():
-        prices = pd.read_csv(path / "prices.csv", index_col=0, parse_dates=True)
-        prices = prices.loc[:, prices.columns.isin(ids)]
-    categories = source.get_categories()
-    themes = {p.stem.removeprefix("theme_members_"): pd.read_csv(p)
-              for p in sorted(path.glob("theme_members_*.csv"))}
-    return universe, caps, prices, categories, themes
+    caps = source.get_market_caps(universe["coin_id"].tolist())
+    return universe, caps, source.get_categories()
 
 
-# ---------------------------------------------------------------- barre latérale
-default_dir = ROOT / "data_cache"
-if not default_dir.is_dir():
-    default_dir = ROOT / "src" / "data_cache"
+def theme_ids(folder: str, theme: str) -> list[str]:
+    source = make_source(folder)
+    members = source.get_theme_members(theme)
+    path = Path(folder) / f"theme_members_{theme}.csv"
+    if not path.exists():  # évite de rappeler l'API la prochaine fois
+        members.to_csv(path, index=False)
+    return [c for c in universe["coin_id"] if c in set(members["coin_id"])]
 
+
+def strategy_form(key: str):
+    """Choix de l'univers et de la stratégie, communs aux onglets Indice et Backtest."""
+    kind = st.segmented_control("Univers", ["Tout", "Thème", "Liste"], default="Tout",
+                                required=True, key=f"{key}_kind")
+    spec = {}
+    if kind == "Thème":
+        spec = {"theme": st.selectbox("Thème", THEMES, key=f"{key}_theme")}
+    elif kind == "Liste":
+        spec = {"assets": st.multiselect("Actifs", ids, default=ids[:5], key=f"{key}_assets")}
+
+    selector = st.selectbox("Sélection", list(SELECTORS), key=f"{key}_sel")
+    n_assets = st.number_input("Nombre d'actifs", 1, len(ids), min(10, len(ids)), key=f"{key}_n")
+    weighting = st.selectbox("Pondération", list(WEIGHTINGS), key=f"{key}_w")
+    cap = st.slider("Poids maximal par actif (%)", 5, 100, 100, 5, key=f"{key}_cap") / 100
+    strategy = Strategy(SELECTORS[selector](n_assets), WEIGHTINGS[weighting](), Constraints(cap))
+    return spec, strategy
+
+
+def index_weights(folder: str, spec: dict, strategy: Strategy, date) -> pd.Series:
+    if "theme" in spec:
+        assets = theme_ids(folder, spec["theme"])
+    else:
+        assets = spec.get("assets", ids)
+    date = pd.Timestamp(date)
+    prices = make_source(folder).get_historical_prices(assets, date - 31 * ONE_DAY, date - ONE_DAY)
+    return strategy.target_weights(prices, caps[caps.columns.intersection(prices.columns)], date)
+
+
+# ---------------------------------------------------------------- données
 with st.sidebar:
     st.header("Données")
-    data_dir = Path(st.text_input("Dossier des données", str(default_dir)))
-    clicked = st.button("Charger les données", type="primary",
-                        icon=":material/download:", width="stretch")
-    st.caption("Premier clic : API. Clics suivants : fichiers CSV.")
+    folder = st.text_input("Dossier des données", str(ROOT / "data_cache"))
+    if st.button("Charger les données", type="primary", width="stretch"):
+        st.session_state["folder"] = folder
+    refresh = st.button("Actualiser via l'API", width="stretch")
+    st.caption("Les CSV sont utilisés en priorité, l'API complète ce qui manque.")
 
 st.title("Indices crypto")
 
-if clicked:
-    try:
-        fetch_once(str(data_dir))
-    except Exception as exc:  # en cas d'échec, on retente au prochain clic
-        st.warning(f"API indisponible, lecture des CSV existants : {exc}")
-    load_data.clear()
-    st.session_state["loaded"] = True
-
-if not st.session_state.get("loaded"):
-    st.info("Cliquez sur « Charger les données » dans la barre latérale.")
-    st.stop()
-
 try:
-    universe, caps, prices, categories, themes = load_data(str(data_dir))
-except ERRORS as exc:
+    if refresh:
+        with st.spinner("Téléchargement via l'API..."):
+            make_source(folder).primary.coingecko.fetch_and_save_all()
+        load_base.clear()
+        st.session_state["folder"] = folder
+    if st.session_state.get("folder") != folder:
+        st.info("Cliquez sur « Charger les données » dans la barre latérale.")
+        st.stop()
+    universe, caps, categories = load_base(folder)
+except Exception as exc:
     st.error(f"Données indisponibles : {exc}")
     st.stop()
 ids = universe["coin_id"].tolist()
+first_day, last_day = caps.index.min(), caps.index.max()
 
 with st.container(horizontal=True):
     st.metric("Actifs", len(ids), border=True)
-    st.metric("Dernière donnée", f"{caps.index.max():%d/%m/%Y}", border=True)
-    st.metric("Thèmes exportés", len(themes), border=True)
+    st.metric("Dernière donnée", f"{last_day:%d/%m/%Y}", border=True)
 
-tab_assets, tab_index = st.tabs([":material/database: Actifs",
-                                 ":material/tune: Création de l'indice personnalisé"])
+tab_assets, tab_index, tab_backtest = st.tabs(["Actifs", "Création de l'indice", "Backtest"])
 
 # ---------------------------------------------------------------- onglet Actifs
 with tab_assets:
-    with st.container(border=True):
-        st.subheader("Comparer des actifs (base 100)")
-        choices = {"Market cap": caps}
-        if prices is not None:
-            choices = {"Prix": prices, **choices}
-        measure = st.segmented_control("Mesure", list(choices), default=list(choices)[0],
-                                       required=True)
-        coins = st.multiselect("Actifs", list(choices[measure].columns),
-                               default=list(choices[measure].columns[:3]))
-        if coins:
-            data = choices[measure][coins]
-            st.line_chart(data / data.bfill().iloc[0] * 100,
-                          alt="Évolution en base 100 des actifs choisis")
-
-    st.subheader("Données détaillées")
-    view = st.segmented_control("Tableau", ["Univers", "Market caps", "Prix", "Thèmes"],
-                                default="Univers", required=True)
-    if view == "Univers":
-        st.dataframe(universe, hide_index=True, alt="Actifs de l'univers", column_config={
-            "coin_id": "Actif", "base": "Symbole", "binance_symbol": "Paire Binance",
-            "volume_usd": st.column_config.NumberColumn("Volume (USD)", format="compact")})
-    elif view == "Market caps":
-        st.dataframe(caps, alt="Market caps quotidiennes en USD")
-    elif view == "Prix":
-        if prices is None:
-            st.info("Fichier prices.csv absent.")
-        else:
-            st.dataframe(prices, alt="Prix de clôture quotidiens")
-    else:
-        st.dataframe(categories, hide_index=True, alt="Liste des catégories CoinGecko")
-        for theme, members in themes.items():
-            with st.expander(f"Membres de {theme}"):
-                st.dataframe(members, hide_index=True, alt=f"Membres du thème {theme}")
+    measure = st.segmented_control("Mesure", ["Market cap", "Prix"], default="Market cap",
+                                   required=True)
+    coins = st.multiselect("Comparer (base 100)", ids, default=ids[:3])
+    if coins:
+        try:
+            data = (caps[coins] if measure == "Market cap" else
+                    make_source(folder).get_historical_prices(coins, first_day, last_day))
+            st.line_chart(data / data.bfill().iloc[0] * 100)
+        except Exception as exc:
+            st.error(str(exc))
+    with st.expander("Univers"):
+        st.dataframe(universe, hide_index=True)
+    with st.expander("Catégories"):
+        st.dataframe(categories, hide_index=True)
 
 # ---------------------------------------------------------------- onglet Indice
 with tab_index:
     settings, output = st.columns([1, 2])
-
     with settings.container(border=True):
-        kind = st.segmented_control(
-            "Type d'indice",
-            ["Market", "Thématique", "Quant", "Market + Quant", "Thématique + Quant"],
-            default="Market", required=True)
-        has_market, has_theme, has_quant = (k in kind for k in ("Market", "Thématique", "Quant"))
-
-        last = caps.index.max() + pd.Timedelta(days=1)
-        date = st.date_input("Date de rebalancement", value=last,
-                             min_value=caps.index.min() + pd.Timedelta(days=30), max_value=last)
-        max_weight = st.slider("Poids maximal par actif (%)", 5, 100, 100, 5) / 100
-        ready = True
-        theme = None
-
-        if has_market or has_theme:
-            st.markdown("**Composante " + ("market" if has_market else "thématique") + "**")
-            if has_theme:
-                if st.button("Récupérer les thèmes", icon=":material/sync:"):
-                    with st.spinner("Récupération des thèmes..."):
-                        fetch_themes(str(data_dir))
-                    load_data.clear()
-                    themes = load_data(str(data_dir))[4]
-                eligible = IndexCreation(CSVLoader(data_dir)).get_eligible_themes(caps, list(themes))
-                names = dict(zip(categories["category_id"], categories["name"]))
-                if eligible:
-                    theme = st.selectbox(
-                        "Thème", list(eligible),
-                        format_func=lambda t: f"{names.get(t, t)} ({eligible[t]} actifs)")
-                else:
-                    ready = False
-                    st.warning("Aucun thème d'au moins 8 actifs : récupérez les thèmes.")
-            n_cap = st.number_input("Nombre d'actifs", 1, len(ids), min(10, len(ids)), key="n_cap")
-            combined = has_quant  # le quant ne fera que redistribuer les poids
-            equal_cap = True if combined else st.toggle("Équipondérée", key="equal_cap")
-
-        if has_quant:
-            st.markdown("**Composante quant (momentum 30 jours)**")
-            if prices is None:
-                ready = False
-                st.warning("Le fichier prices.csv est nécessaire.")
-            options = ["Équipondérée", "Inverse de la volatilité"]
-            if has_market or has_theme:
-                options = ["Selon le momentum", "Inverse de la volatilité"]
-            else:
-                n_quant = st.number_input("Nombre d'actifs", 1, len(ids), min(10, len(ids)),
-                                          key="n_quant")
-            weighting = st.segmented_control("Pondération", options, default=options[0],
-                                             required=True, key=f"weighting_{kind}")
-
-        create = st.button("Créer l'indice", type="primary", icon=":material/add_chart:",
-                           width="stretch", disabled=not ready)
-
-    if create:
-        creator = IndexCreation(CSVLoader(data_dir))
-        try:
-            quant_prices = prices
-            if has_market or has_theme:
-                cap_limit = 1.0 if has_quant else max_weight  # pas de plafond en présélection
-                if has_market:
-                    out = creator.get_weights_market_index(caps, n_cap, date, cap_limit, equal_cap)
-                else:
-                    out = creator.get_weights_thematic_index(caps, n_cap, date, theme,
-                                                             cap_limit, equal_cap)
-                if has_quant:  # le quant ne choisit que dans la présélection
-                    selected = out["weights"]["coin_id"]
-                    quant_prices = prices.loc[:, prices.columns.isin(selected)]
-                    n_quant = len(selected)  # tous les actifs de l'indice sont gardés
-            if has_quant:
-                out = creator.get_weights_quant_index(
-                    quant_prices, date, weighting == "Équipondérée",
-                    n_asset=n_quant, max_weight=max_weight,
-                    by_momentum=weighting == "Selon le momentum")
-        except ERRORS as exc:
-            st.session_state.pop("index", None)
-            output.error(str(exc))
-        else:
-            weights = out["weights"].set_index("coin_id")["weight"]
-            weights = weights[weights > 0].sort_values(ascending=False)
-            st.session_state["index"] = (f"{kind} au {date:%d/%m/%Y}", weights)
-
+        spec, strategy = strategy_form("index")
+        date = st.date_input("Date de rebalancement", value=last_day + ONE_DAY,
+                             min_value=first_day + ONE_DAY, max_value=last_day + ONE_DAY)
+        create = st.button("Créer l'indice", type="primary", width="stretch")
     with output:
-        if "index" not in st.session_state:
-            st.info("Réglez les paramètres puis cliquez sur « Créer l'indice ».")
+        if create:
+            try:
+                weights = index_weights(folder, spec, strategy, date)
+                st.session_state["index"] = weights.sort_values(ascending=False).rename("poids")
+            except Exception as exc:
+                st.session_state.pop("index", None)
+                st.error(str(exc))
+        if "index" in st.session_state:
+            weights = st.session_state["index"]
+            st.bar_chart(weights * 100, horizontal=True, sort=False, x_label="Poids (%)")
+            st.dataframe(weights)
+            st.download_button("Télécharger les poids (CSV)",
+                               weights.to_csv(index_label="coin_id"), "poids.csv", "text/csv")
+
+# ---------------------------------------------------------------- onglet Backtest
+with tab_backtest:
+    settings, output = st.columns([1, 2])
+    with settings.container(border=True):
+        spec, strategy = strategy_form("bt")
+        start = st.date_input("Début", value=first_day + ONE_DAY,
+                              min_value=first_day + ONE_DAY, max_value=last_day)
+        end = st.date_input("Fin", value=last_day,
+                            min_value=first_day + ONE_DAY, max_value=last_day)
+        rebalancing = st.selectbox("Rebalancement", ["daily", "weekly", "monthly", "quarterly"],
+                                   index=2)
+        initial = st.number_input("Valeur initiale", min_value=1.0, value=100.0)
+        risk_free = st.number_input("Taux sans risque (%)", value=0.0, step=0.5) / 100
+        launch = st.button("Lancer le backtest", type="primary", width="stretch")
+    with output:
+        if launch:
+            config = {"start": start, "end": end, "universe": spec, "strategy": strategy,
+                      "rebalancing": rebalancing, "initial_value": initial,
+                      "risk_free_rate": risk_free, "source": make_source(folder)}
+            try:
+                if "theme" in spec:
+                    theme_ids(folder, spec["theme"])  # enregistre les membres
+                with st.spinner("Backtest en cours..."):
+                    st.session_state["result"] = Backtest(config).run()
+            except Exception as exc:
+                st.session_state.pop("result", None)
+                st.error(str(exc))
+        if "result" not in st.session_state:
+            st.info("Réglez les paramètres puis lancez le backtest.")
         else:
-            label, weights = st.session_state["index"]
-            st.subheader(label)
-            st.caption(f"{len(weights)} actifs, poids le plus élevé : {weights.max():.1%}")
-            st.bar_chart(weights * 100, horizontal=True, sort=False, y_label="", x_label="Poids (%)",
-                         alt=f"{weights.index[0]} a le poids le plus élevé")
-            table = weights.rename("weight").rename_axis("coin_id").reset_index()
-            st.dataframe(table.assign(weight=table["weight"] * 100), hide_index=True,
-                         alt="Poids de chaque actif", column_config={
-                             "coin_id": "Actif",
-                             "weight": st.column_config.ProgressColumn(
-                                 "Poids", format="%.1f %%", min_value=0, max_value=100)})
-            st.download_button("Télécharger les poids (CSV)", table.to_csv(index=False),
-                               "poids.csv", "text/csv", icon=":material/download:")
+            result = st.session_state["result"]
+            m = result.metrics()
+            with st.container(horizontal=True):
+                for name, value in m.items():
+                    ratio = name in ("sharpe", "calmar")
+                    st.metric(name.replace("_", " ").capitalize(),
+                              f"{value:.2f}" if ratio else f"{value:.2%}", border=True)
+            st.subheader("Track record")
+            st.line_chart(result.track_record)
+            st.subheader("Poids effectifs quotidiens")
+            st.area_chart(result.daily_weights)
+            st.subheader("Poids cibles à chaque rebalancement")
+            st.dataframe(result.target_weights)
+            exports = {"track_record": result.track_record,
+                       "poids_cibles": result.target_weights,
+                       "poids_quotidiens": result.daily_weights,
+                       "metriques": m}
+            with st.container(horizontal=True):
+                for name, data in exports.items():
+                    st.download_button(f"{name}.csv", data.to_csv(), f"{name}.csv", "text/csv")

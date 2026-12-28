@@ -173,7 +173,7 @@ class BinanceData(APIData):
         s = pd.Series(closes, index=pd.DatetimeIndex(dates, name="date"), name=symbol)
         s = s[~s.index.duplicated(keep="last")].sort_index()
         if daily:
-            s = s[s.index <= self._yesterday()]  # le jour en cours est incomplet
+            s = s[s.index <= _yesterday()]  # le jour en cours est incomplet
         if s.empty:
             raise MissingDataError(f"Aucun prix clôturé Binance pour {symbol}.")
         return s
@@ -249,6 +249,6 @@ if __name__ == "__main__":
     prices = loader.get_historical_prices(
         tickers=["BTCUSDT", "ETHUSDT"],
         start_date=datetime(2025, 1, 1),
-        end_date=datetime(2026, 1, 1),
+        end_date=datetime.today(),
     )
     print(f"Sauvegardé -> {loader.cache_path} ({len(prices)} lignes, {len(prices.columns)} actifs)")

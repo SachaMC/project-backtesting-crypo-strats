@@ -7,9 +7,9 @@ from pathlib import Path
 import pandas as pd
 from binance.client import Client
 
-from backtesting_crypto_strats.data.api_downloader.binance_data import BinanceData
-from backtesting_crypto_strats.data.api_downloader.coingecko_data import CoinGeckoData
-from backtesting_crypto_strats.data.data_loader.data_loader import DataLoader
+from src.backtesting_crypto_strats.data.api_downloader.binance_data import BinanceData
+from src.backtesting_crypto_strats.data.api_downloader.coingecko_data import CoinGeckoData
+from src.backtesting_crypto_strats.data.data_loader.data_loader import DataLoader
 
 class APILoader(DataLoader):
     """Même interface que CSVData, mais interroge les API CoinGecko et Binance."""
@@ -64,4 +64,7 @@ class APILoader(DataLoader):
                               save: bool = True,
                               ) -> pd.DataFrame:
         """Prix de clôture Binance. Index = date, colonnes = coin_id."""
-        return self.binance.get_historical_prices(coin_ids, start, end, frequency, save)
+        tickers = self.coingecko.fetch_binance_tickers()
+        symbols = tickers.set_index("coin_id")["binance_symbol"].reindex(coin_ids).dropna()
+        prices = self.binance.get_historical_prices(symbols.tolist(), start, end, frequency, save)
+        return prices.rename(columns={symbol: coin for coin, symbol in symbols.items()})
