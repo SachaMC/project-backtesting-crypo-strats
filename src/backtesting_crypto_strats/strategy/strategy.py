@@ -20,4 +20,7 @@ class Strategy:
         caps = past_data(caps, date)
         assets = self.selector.select(prices, caps)
         weights = self.weighting.weigh(prices, caps, assets)
-        return self.constraints.apply(weights)
+        weights = self.constraints.apply_max_weight(weights)
+        if self.constraints.cap_weight is not None and self.constraints.cap_weight < 1:
+            weights = self.constraints.apply_cap_weight(weights=weights, weighting=self.weighting, prices=prices, caps=caps)
+        return weights

@@ -60,8 +60,7 @@ class APILoader(DataLoader):
                               coin_ids: list[str],
                               start: datetime,
                               end: datetime | None = None,
-                              frequency: str = Client.KLINE_INTERVAL_1DAY,
-                              save: bool = True,
+                              frequency: str = Client.KLINE_INTERVAL_1DAY
                               ) -> pd.DataFrame:
         """Prix de clôture Binance. Index = date, colonnes = coin_id."""
         tickers = self.coingecko.fetch_binance_tickers()

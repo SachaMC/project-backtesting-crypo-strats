@@ -45,7 +45,6 @@ class DataLoader(ABC):
                               start: datetime,
                               end: datetime | None = None,
                               frequency: str = Client.KLINE_INTERVAL_1DAY,
-                              save: bool = True,
                               ) -> pd.DataFrame:
         """Prix de clôture Binance. Index = date, colonnes = coin_id."""
         pass

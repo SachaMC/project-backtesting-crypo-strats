@@ -10,8 +10,8 @@ from src.backtesting_crypto_strats.exceptions import MarketCapHistoryError, Miss
 
 class Weighting(ABC):
     @abstractmethod
-    def weigh(self, prices: pd.DataFrame, caps: pd.DataFrame,
-              assets: list[str]) -> pd.Series: ...
+    def weigh(self, prices: pd.DataFrame, caps: pd.DataFrame, assets: list[str]) -> pd.Series:
+        pass
 
 
 class EqualWeighting(Weighting):

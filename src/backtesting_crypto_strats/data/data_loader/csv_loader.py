@@ -76,8 +76,9 @@ class CSVLoader(DataLoader):
             raise MissingDataError("Aucune market cap disponible pour ces coins.")
         return caps[found]
 
-    def get_historical_prices(self, coin_ids: list[str], start: datetime,
-                   end: datetime | None = None) -> pd.DataFrame:
+    def get_historical_prices(self, coin_ids: list[str],
+                              start: datetime,
+                              end: datetime | None = None) -> pd.DataFrame:
         prices = None
         for f in self._files("historical_prices"):
             df = self._read(f, index_col=0, parse_dates=True)
@@ -91,8 +92,8 @@ class CSVLoader(DataLoader):
         if missing:
             raise MissingDataError(f"Pas de prix pour : {missing}")
 
-        start = _to_timestamp(start)
-        end = prices.index.max() if end is None else _to_timestamp(end)
+        start = _to_timestamp(dt=start, normalize=True)
+        end = prices.index.max() if end is None else _to_timestamp(dt=end, normalize=True)
         if start < prices.index.min():
             raise MissingDataError(f"Les prix commencent le {prices.index.min().date()}.")
 

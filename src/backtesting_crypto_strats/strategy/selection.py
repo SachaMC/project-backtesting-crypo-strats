@@ -10,7 +10,8 @@ from src.backtesting_crypto_strats.exceptions import MarketCapHistoryError, Miss
 
 class Selector(ABC):
     @abstractmethod
-    def select(self, prices: pd.DataFrame, caps: pd.DataFrame) -> list[str]: ...
+    def select(self, prices: pd.DataFrame, caps: pd.DataFrame) -> list[str]:
+        pass
 
 
 @dataclass
