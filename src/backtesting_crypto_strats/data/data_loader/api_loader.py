@@ -9,6 +9,7 @@ import pandas as pd
 from src.backtesting_crypto_strats.data.api_downloader.binance_data import BinanceData
 from src.backtesting_crypto_strats.data.api_downloader.coingecko_data import CoinGeckoData
 from src.backtesting_crypto_strats.data.data_loader.data_loader import DataLoader
+from src.backtesting_crypto_strats.exceptions import MissingDataError
 
 class APILoader(DataLoader):
     """Même interface que CSVData, mais interroge les API CoinGecko et Binance."""
@@ -36,8 +37,24 @@ class APILoader(DataLoader):
 
     # --------------------------------------------------------- interface
     def get_universe(self) -> pd.DataFrame:
-        """Actifs cotés sur Binance avec un historique de market cap complet."""
-        return self.coingecko.get_universe()
+        """Actifs avec market caps ET prix complets sur les mêmes dates."""
+        return self._with_full_prices(self.coingecko.get_universe())
+
+    def get_theme_universe(self, category_id: str | None = None) -> pd.DataFrame:
+        """Même filtre, en ne téléchargeant que les membres du thème."""
+        return self._with_full_prices(self.coingecko.get_theme_universe(category_id))
+
+    def _with_full_prices(self, universe: pd.DataFrame) -> pd.DataFrame:
+        dates = self.coingecko.get_market_caps(universe["coin_id"].tolist()).index
+        prices = self.binance.get_historical_prices(
+            universe["binance_symbol"].tolist(), dates.min(), dates.max())
+        self.binance.save_prices(prices)
+        full = prices.reindex(dates).notna().all()  # aucun jour manquant
+        result = universe[universe["binance_symbol"].isin(full[full].index)]
+        if result.empty:
+            raise MissingDataError("Aucun actif avec un historique de prix complet.")
+        return result.reset_index(drop=True)
+
 
     def get_categories(self) -> pd.DataFrame:
         """Liste des thèmes CoinGecko. Colonnes : category_id, name."""
@@ -46,10 +63,6 @@ class APILoader(DataLoader):
     def get_theme_members(self, category_id: str) -> pd.DataFrame:
         """Membres actuels d'un thème CoinGecko."""
         return self.coingecko.get_theme_members(category_id)
-
-    def get_theme_universe(self, category_id: str | None = None) -> pd.DataFrame:
-        """Redéfinie pour ne télécharger que les market caps des membres du thème."""
-        return self.coingecko.get_theme_universe(category_id)
 
     def get_market_caps(self, coin_ids: list[str]) -> pd.DataFrame:
         """Market caps quotidiennes (USD). Index = date, colonnes = coin_id."""
@@ -65,3 +78,6 @@ class APILoader(DataLoader):
         symbols = tickers.set_index("coin_id")["binance_symbol"].reindex(coin_ids).dropna()
         prices = self.binance.get_historical_prices(symbols.tolist(), start, end)
         return prices.rename(columns={symbol: coin for coin, symbol in symbols.items()})
+
+
+
