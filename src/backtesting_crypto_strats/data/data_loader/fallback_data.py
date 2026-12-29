@@ -62,8 +62,7 @@ class FallbackData(DataLoader):
 
         return self._call("get_market_caps", coin_ids, is_complete=complete)
 
-    def get_historical_prices(self, coin_ids, start, end=None,
-                              frequency="1d", save=True):
+    def get_historical_prices(self, coin_ids, start, end=None):
         first = _to_timestamp(start)
         last = _yesterday() if end is None else _to_timestamp(end)
 
@@ -71,7 +70,5 @@ class FallbackData(DataLoader):
             return (df.index.min() <= first and df.index.max() >= last
                     and bool(df.iloc[[0, -1]].notna().all().all()))
 
-        if frequency != "1d":  # CSVLoader ne gère que le quotidien
-            return self.primary.get_historical_prices(coin_ids, start, end, frequency, save)
         return self._call("get_historical_prices", coin_ids, start, end,
                           is_complete=complete)

@@ -17,8 +17,6 @@ from typing import List, Optional
 
 import pandas as pd
 
-from binance.client import Client
-
 class DataLoader(ABC):
     """Classe mère abstraite des sources de données."""
 
@@ -44,9 +42,8 @@ class DataLoader(ABC):
                               coin_ids: list[str],
                               start: datetime,
                               end: datetime | None = None,
-                              frequency: str = Client.KLINE_INTERVAL_1DAY,
                               ) -> pd.DataFrame:
-        """Prix de clôture Binance. Index = date, colonnes = coin_id."""
+        """Prix de clôture quotidiens Binance. Index = date, colonnes = coin_id."""
         pass
 
     # --- méthode concrète partagée

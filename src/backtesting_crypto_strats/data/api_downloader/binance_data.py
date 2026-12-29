@@ -23,31 +23,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_CACHE_DIR = PROJECT_ROOT / "data_cache"
 DEFAULT_HISTORY_DAYS = 800
 
-VALID_FREQUENCIES = {
-    Client.KLINE_INTERVAL_1SECOND,
-    Client.KLINE_INTERVAL_1MINUTE,
-    Client.KLINE_INTERVAL_3MINUTE,
-    Client.KLINE_INTERVAL_5MINUTE,
-    Client.KLINE_INTERVAL_15MINUTE,
-    Client.KLINE_INTERVAL_30MINUTE,
-    Client.KLINE_INTERVAL_1HOUR,
-    Client.KLINE_INTERVAL_2HOUR,
-    Client.KLINE_INTERVAL_4HOUR,
-    Client.KLINE_INTERVAL_6HOUR,
-    Client.KLINE_INTERVAL_8HOUR,
-    Client.KLINE_INTERVAL_12HOUR,
-    Client.KLINE_INTERVAL_1DAY,
-    Client.KLINE_INTERVAL_3DAY,
-    Client.KLINE_INTERVAL_1WEEK,
-    Client.KLINE_INTERVAL_1MONTH,
-}
-DAILY_OR_COARSER = {
-    Client.KLINE_INTERVAL_1DAY,
-    Client.KLINE_INTERVAL_3DAY,
-    Client.KLINE_INTERVAL_1WEEK,
-    Client.KLINE_INTERVAL_1MONTH,
-}
-
 
 class BinanceData(APIData):
     """Charge et met en cache les prix de clôture historiques depuis Binance."""
@@ -85,25 +60,18 @@ class BinanceData(APIData):
     @classmethod
     def _resolve_bounds(cls, start_date: datetime | str | pd.Timestamp,
                         end_date: datetime | str | pd.Timestamp | None,
-                        frequency: str) -> tuple[pd.Timestamp, pd.Timestamp, bool]:
+                        ) -> tuple[pd.Timestamp, pd.Timestamp]:
 
-        daily = frequency in DAILY_OR_COARSER
-        start = _to_timestamp(start_date, normalize=daily)
-        if end_date is None:
-            end = _yesterday() if daily else pd.Timestamp.now(tz="UTC").tz_localize(None)
-        else:
-            end = _to_timestamp(end_date, normalize=daily)
+        start = _to_timestamp(start_date, normalize=True)
+        end = _yesterday() if end_date is None else _to_timestamp(end_date, normalize=True)
         if end < start:
             raise ValueError("end_date doit être postérieure ou égale à start_date.")
-        return start, end, daily
+        return start, end
 
     @staticmethod
-    def _validate_inputs(tickers: list[str], frequency: str) -> list[str]:
+    def _validate_inputs(tickers: list[str]) -> list[str]:
         if not isinstance(tickers, (list, tuple)) or not tickers:
             raise ValueError("tickers doit être une liste non vide de symboles.")
-        if frequency not in VALID_FREQUENCIES:
-            valid = ", ".join(sorted(VALID_FREQUENCIES))
-            raise ValueError(f"Fréquence invalide '{frequency}'. Valeurs valides : {valid}")
         cleaned = []
         for t in tickers:
             if not isinstance(t, str) or not t.strip():
@@ -139,17 +107,16 @@ class BinanceData(APIData):
         symbol: str,
         start_date: datetime | str | pd.Timestamp,
         end_date: datetime | str | pd.Timestamp | None = None,
-        frequency: str = Client.KLINE_INTERVAL_1DAY,
     ) -> pd.Series:
-        """Récupère les prix de clôture Binance d'un symbole (1 appel logique)."""
+        """Récupère les prix de clôture quotidiens Binance d'un symbole (1 appel logique)."""
         symbol = symbol.strip().upper()
-        start, end, daily = self._resolve_bounds(start_date, end_date, frequency)
+        start, end = self._resolve_bounds(start_date, end_date)
 
         try:
             klines = self._safe_call(
                 "get_historical_klines",
                 symbol=symbol,
-                interval=frequency,
+                interval=Client.KLINE_INTERVAL_1DAY,
                 start_str=_to_ms(start),
                 end_str=_to_ms(end),
             )
@@ -167,14 +134,11 @@ class BinanceData(APIData):
         if not klines:
             raise MissingDataError(f"Aucun prix Binance pour {symbol}.")
 
-        dates = pd.to_datetime([k[0] for k in klines], unit="ms")
-        if daily:
-            dates = dates.normalize()
+        dates = pd.to_datetime([k[0] for k in klines], unit="ms").normalize()
         closes = [float(k[4]) for k in klines]
         s = pd.Series(closes, index=pd.DatetimeIndex(dates, name="date"), name=symbol)
         s = s[~s.index.duplicated(keep="last")].sort_index()
-        if daily:
-            s = s[s.index <= _yesterday()]  # le jour en cours est incomplet
+        s = s[s.index <= _yesterday()]  # le jour en cours est incomplet
         if s.empty:
             raise MissingDataError(f"Aucun prix clôturé Binance pour {symbol}.")
         return s
@@ -192,7 +156,7 @@ class BinanceData(APIData):
         return ranges
 
     def _update_symbol(
-        self, symbol: str, start: pd.Timestamp, end: pd.Timestamp, frequency: str
+        self, symbol: str, start: pd.Timestamp, end: pd.Timestamp
     ) -> pd.Series | None:
         if symbol in self._rejected:
             return None
@@ -201,7 +165,7 @@ class BinanceData(APIData):
 
         for r_start, r_end in self._missing_ranges(old, start, end):
             try:
-                new = self.fetch_price_history(symbol, r_start, r_end, frequency)
+                new = self.fetch_price_history(symbol, r_start, r_end)
             except MissingDataError as exc:
                 logger.warning("%s écarté : %s", symbol, exc)
                 if full is None:
@@ -220,15 +184,15 @@ class BinanceData(APIData):
                               tickers: list[str],
                               start_date: datetime | str | pd.Timestamp,
                               end_date: datetime | str | pd.Timestamp | None = None,
-                              frequency: str = Client.KLINE_INTERVAL_1DAY) -> pd.DataFrame:
-        """Retourne les prix de clôture (index = date, colonnes = actifs) sans écrire sur le disque."""
-        symbols = self._validate_inputs(tickers, frequency)
-        start, end, _ = self._resolve_bounds(start_date, end_date, frequency)
+                              ) -> pd.DataFrame:
+        """Retourne les prix de clôture quotidiens (index = date, colonnes = actifs) sans écrire sur le disque."""
+        symbols = self._validate_inputs(tickers)
+        start, end = self._resolve_bounds(start_date, end_date)
 
         series = []
         for i, symbol in enumerate(symbols, 1):
             logger.info("Prix %d/%d : %s", i, len(symbols), symbol)
-            s = self._update_symbol(symbol, start, end, frequency)
+            s = self._update_symbol(symbol, start, end)
             if s is not None:
                 series.append(s)
 
@@ -242,12 +206,11 @@ class BinanceData(APIData):
                         tickers: list[str],
                         start_date: datetime | str | pd.Timestamp | None = None,
                         end_date: datetime | str | pd.Timestamp | None = None,
-                        frequency: str = Client.KLINE_INTERVAL_1DAY,
                     ) -> Path:
-        """Récupère les historiques de prix de `tickers` et met à jour historical_prices.csv."""
+        """Récupère les historiques de prix quotidiens de `tickers` et met à jour historical_prices.csv."""
         if start_date is None:
             start_date = _yesterday() - pd.Timedelta(days=DEFAULT_HISTORY_DAYS)
-        prices = self.get_historical_prices(tickers, start_date, end_date, frequency)
+        prices = self.get_historical_prices(tickers, start_date, end_date)
         return self.save_prices(prices)
 
 
