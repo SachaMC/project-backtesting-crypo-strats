@@ -9,9 +9,9 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
 from src.backtesting_crypto_strats.backtest.backtest import Backtest
-from src.backtesting_crypto_strats.data.data_loader.api_loader import APILoader
-from src.backtesting_crypto_strats.data.data_loader.csv_loader import CSVLoader
-from src.backtesting_crypto_strats.data.data_loader.fallback_data import FallbackData
+from src.backtesting_crypto_strats.data.data_loaders.api_loader import APILoader
+from src.backtesting_crypto_strats.data.data_loaders.csv_loader import CSVLoader
+from src.backtesting_crypto_strats.data.data_loaders.fallback_data import FallbackData
 from src.backtesting_crypto_strats.strategy.contraintes import Constraints
 from src.backtesting_crypto_strats.strategy.selection import TopMarketCap, TopMomentum
 from src.backtesting_crypto_strats.strategy.strategy import Strategy

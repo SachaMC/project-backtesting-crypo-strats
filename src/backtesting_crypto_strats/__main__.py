@@ -6,14 +6,19 @@ from src.backtesting_crypto_strats.strategy.contraintes import Constraints
 from src.backtesting_crypto_strats.strategy.selection import Selector
 from src.backtesting_crypto_strats.strategy.weighting import Weighting
 from src.backtesting_crypto_strats.utils import past_data
-from src.backtesting_crypto_strats.data.data_loader.csv_loader import CSVLoader
-from src.backtesting_crypto_strats.data.data_loader.api_loader import APILoader
+from src.backtesting_crypto_strats.data.data_loaders.csv_loader import CSVLoader
+from src.backtesting_crypto_strats.data.data_loaders.api_loader import APILoader
 
 from src.backtesting_crypto_strats.strategy.selection import TopMarketCap, TopMomentum
 from src.backtesting_crypto_strats.strategy.weighting import EqualWeighting, MarketCapWeighting
 from src.backtesting_crypto_strats.strategy.strategy import Strategy
 
-loader = APILoader() #CSVLoader(data_dir="/Users/sachamace/Documents/#ECOLE/DAUPHINE/#M2 IEF/S1/Python POO/project-backtesting-crypo-strats/data_cache")
+loader = APILoader(cache_dir="/Users/sachamace/Documents/#ECOLE/DAUPHINE/#M2 IEF/S1/Python POO/project-backtesting-crypo-strats/data_cache") #CSVLoader(cache_dir="/Users/sachamace/Documents/#ECOLE/DAUPHINE/#M2 IEF/S1/Python POO/project-backtesting-crypo-strats/data_cache")
+
+# 0. MAJ CSV
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+update_all_csv = loader.update_csv()
+
 
 # 1. Univers investissable
 

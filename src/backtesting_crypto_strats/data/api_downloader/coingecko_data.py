@@ -233,31 +233,3 @@ class CoinGeckoData(APIData):
         tickers = self.fetch_binance_tickers()
         members = self.get_theme_members(category_id)
         return self._only_complete(tickers[tickers["coin_id"].isin(members["coin_id"])])
-
-    # ------------------------------------------------------------- export
-    def save_csv(self, df: pd.DataFrame, name: str, index: bool = False) -> Path:
-        path = self.cache_dir / f"{name}.csv"
-        df.to_csv(path, index=index)
-        return path
-
-    def fetch_and_save_all(self, theme: str | None = None) -> dict[str, Path]:
-        """Exporte tout ce qu'il faut à la source CSV."""
-        universe = self.get_theme_universe(theme)
-        coin_ids = universe["coin_id"].tolist()
-        suffix = f"_{theme}" if theme else ""
-        paths = {
-            "universe": self.save_csv(universe, f"universe{suffix}"),
-            "categories": self.save_csv(self.get_categories(), "categories"),
-            "market_caps": self.save_csv(
-                self.get_market_caps(coin_ids), f"market_caps{suffix}", index=True),
-        }
-        if theme:
-            paths["theme_members"] = self.save_csv(
-                self.get_theme_members(theme), f"theme_members_{theme}")
-        return paths
-
-
-if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    for key, path in CoinGeckoData().fetch_and_save_all().items():
-        print(key, "->", path)

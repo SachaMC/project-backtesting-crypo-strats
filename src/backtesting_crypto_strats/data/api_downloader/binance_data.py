@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 # Chemin vers la racine du projet et le dossier de cache
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_CACHE_DIR = PROJECT_ROOT / "data_cache"
-DEFAULT_HISTORY_DAYS = 800
+
 
 
 class BinanceData(APIData):
@@ -46,6 +46,7 @@ class BinanceData(APIData):
         self._call = rate_limit(self.call_per_min)(self._raw_call)
         self._rejected: set[str] = set()
 
+    DEFAULT_HISTORY_DAYS = 365
     # ---------------------------------------------------------- appel API
     @property
     def _client(self) -> Client:
@@ -209,7 +210,7 @@ class BinanceData(APIData):
                     ) -> Path:
         """Récupère les historiques de prix quotidiens de `tickers` et met à jour historical_prices.csv."""
         if start_date is None:
-            start_date = _yesterday() - pd.Timedelta(days=DEFAULT_HISTORY_DAYS)
+            start_date = _yesterday() - pd.Timedelta(days=self.DEFAULT_HISTORY_DAYS)
         prices = self.get_historical_prices(tickers, start_date, end_date)
         return self.save_prices(prices)
 

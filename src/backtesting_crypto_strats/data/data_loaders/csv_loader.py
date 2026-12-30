@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from src.backtesting_crypto_strats.data.data_loader.data_loader import DataLoader
+from src.backtesting_crypto_strats.data.data_loaders.data_loader import DataLoader
 from src.backtesting_crypto_strats.exceptions import DataSourceError, MissingDataError, UnknownThemeError
 from src.backtesting_crypto_strats.utils import _to_timestamp
 
@@ -16,14 +16,18 @@ MAX_MARKET_CAP_DAYS = 365
 class CSVLoader(DataLoader):
     """Mêmes méthodes et mêmes formats que la source en direct."""
 
-    def __init__(self, data_dir="data_cache"):
-        self.data_dir = Path(data_dir)
-        if not self.data_dir.is_dir():
-            raise MissingDataError(f"Dossier introuvable : {self.data_dir}")
+    def __init__(self,
+                 cache_dir: str | Path,
+                 ):
+        if cache_dir is None:
+            raise ValueError("cache_dir n'a pas été défini")
+        self.cache_dir = Path(cache_dir)
+        if not self.cache_dir.is_dir():
+            raise MissingDataError(f"Dossier introuvable : {self.cache_dir}")
 
     # ----------------------------------------------------------- lecture
     def _read(self, filename: str, **kwargs) -> pd.DataFrame:
-        path = self.data_dir / filename
+        path = self.cache_dir / filename
         if not path.exists():
             raise MissingDataError(f"Fichier manquant : {path}")
         try:
@@ -36,9 +40,9 @@ class CSVLoader(DataLoader):
 
     def _files(self, name: str) -> list[str]:
         """name.csv et les exports par thème name_<thème>.csv."""
-        paths = [*self.data_dir.glob(f"{name}.csv"), *self.data_dir.glob(f"{name}_*.csv")]
+        paths = [*self.cache_dir.glob(f"{name}.csv"), *self.cache_dir.glob(f"{name}_*.csv")]
         if not paths:
-            raise MissingDataError(f"Aucun fichier {name}.csv dans {self.data_dir}")
+            raise MissingDataError(f"Aucun fichier {name}.csv dans {self.cache_dir}")
         return [p.name for p in sorted(paths)]
 
     def _complete_caps(self) -> pd.DataFrame:

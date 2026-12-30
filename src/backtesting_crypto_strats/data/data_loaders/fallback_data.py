@@ -5,7 +5,7 @@ import logging
 
 import pandas as pd
 
-from src.backtesting_crypto_strats.data.data_loader.data_loader import DataLoader
+from src.backtesting_crypto_strats.data.data_loaders.data_loader import DataLoader
 from src.backtesting_crypto_strats.exceptions import (
     APIRateLimitError, DataSourceError, MissingDataError)
 from src.backtesting_crypto_strats.utils import _to_timestamp, _yesterday
