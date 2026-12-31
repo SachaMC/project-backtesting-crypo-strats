@@ -17,6 +17,7 @@ from src.backtesting_crypto_strats.utils import _yesterday
 logger = logging.getLogger(__name__)
 
 MAX_MARKET_CAP_DAYS = 365  # limite d'historique de l'API Demo / publique CoinGecko
+MAX_MARKET_CAP_GAP_DAYS = 3  # trou interne maximal comblé par forward-fill (sans look-ahead)
 
 # Chemin vers la racine du projet et le dossier de cache
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
@@ -30,7 +31,7 @@ class CoinGeckoData(APIData):
                  cache_dir : str | Path = DEFAULT_CACHE_DIR,
                  quote="USDC",
                  api_key: str | None = None) -> None:
-
+        """Initialise la source CoinGecko, son cache CSV et sa limite d'appels par minute."""
         self._api_key = api_key or os.getenv("COINGECKO_API_KEY")
         self.calls_per_min = 30 if self._api_key else 5
 
@@ -55,6 +56,7 @@ class CoinGeckoData(APIData):
     # ---------------------------------------------------------- appel API
     @property
     def _client(self):
+        """Instancie le client CoinGecko avec ou sans clé API Demo."""
         if self._api_key is None:
             self.client = CoinGeckoAPI()
         else:
@@ -62,6 +64,7 @@ class CoinGeckoData(APIData):
         return self.client
 
     def _raw_call(self, endpoint: str, **kwargs):
+        """Appelle directement une méthode du client CoinGecko sans rate limit ni retry."""
         return getattr(self._client, endpoint)(**kwargs)
 
     @retry(attempts=3, backoff=20.0)
@@ -108,6 +111,7 @@ class CoinGeckoData(APIData):
 
     # ------------------------------------------------------------- thèmes
     def get_categories(self) -> pd.DataFrame:
+        """Récupère et met en cache la liste des thèmes CoinGecko (category_id, name)."""
         if self._categories is None:
             data = self._safe_call("get_coins_categories_list")
             if not data:
@@ -171,9 +175,11 @@ class CoinGeckoData(APIData):
         return s
 
     def _window_start(self) -> pd.Timestamp:
+        """Retourne la date de début de la fenêtre glissante de 365 jours de market cap."""
         return _yesterday() - pd.Timedelta(days=MAX_MARKET_CAP_DAYS - 2)
 
     def _store_market_cap(self, s: pd.Series) -> None:
+        """Fusionne la série de market cap d'un actif dans market_cache.csv."""
         others = self._cache.drop(columns=s.name, errors="ignore")
         self._cache = pd.concat([others, s], axis=1).sort_index()
         self._cache.to_csv(self.cache_path, index_label="date")
@@ -204,11 +210,20 @@ class CoinGeckoData(APIData):
         if full.empty or full.index.min() > start or full.index.max() < end:
             self._rejected.add(coin_id)
             return None
+
+        calendar = pd.date_range(full.index.min(), end, freq="D", name="date")
+        filled = full.reindex(calendar).ffill(limit=MAX_MARKET_CAP_GAP_DAYS)
+        window = filled.loc[start:end]
+        if window.isna().any():
+            self._rejected.add(coin_id)
+            return None
+
         if changed:
             self._store_market_cap(full)
-        return full.loc[start:]
+        return window
 
     def get_market_caps(self, coin_ids: list[str]) -> pd.DataFrame:
+        """Retourne les market caps quotidiennes des actifs disposant d'un historique complet."""
         series = []
         for i, cid in enumerate(coin_ids, 1):
             logger.info("Market cap %d/%d : %s", i, len(coin_ids), cid)
@@ -221,10 +236,12 @@ class CoinGeckoData(APIData):
 
     # ------------------------------------------------------------ univers
     def _only_complete(self, tickers: pd.DataFrame) -> pd.DataFrame:
+        """Filtre une table de tickers pour ne conserver que ceux ayant une market cap complète."""
         caps = self.get_market_caps(tickers["coin_id"].tolist())
         return tickers[tickers["coin_id"].isin(caps.columns)].reset_index(drop=True)
 
     def get_universe(self) -> pd.DataFrame:
+        """Retourne les actifs Binance disposant d'un historique complet de market cap."""
         return self._only_complete(self.fetch_binance_tickers())
 
     def get_theme_universe(self, category_id: str | None = None) -> pd.DataFrame:
