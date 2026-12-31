@@ -39,7 +39,6 @@ def retry(attempts: int = 3, backoff: float = 20.0):
                     if i < attempts - 1:
                         time.sleep(backoff * (2 ** i))
 
-            # --- c'est ici que va votre bloc ---
             status = (getattr(getattr(last_exc, "response", None), "status_code", None)
                       or getattr(last_exc, "status_code", None))
             if status == 429 or "429" in str(last_exc):

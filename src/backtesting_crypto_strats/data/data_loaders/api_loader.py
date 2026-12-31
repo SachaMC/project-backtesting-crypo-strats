@@ -18,7 +18,7 @@ class APILoader(DataLoader):
 
     def __init__(
         self,
-        cache_dir: str | Path | None = None,
+        cache_dir: str | Path,
         quote: str = "USDC",
         coingecko_api_key: str | None = None,
         binance_api_key: str | None = None,
