@@ -87,7 +87,7 @@ project-backtesting-crypo-strats/
         ├── strategy/
         │   ├── selection.py               # Selector (ABC), TopMarketCap, TopMomentum, LowVolatilitySelector
         │   ├── weighting.py               # Weighting (ABC), EqualWeighting, MarketCapWeighting, InverseVolatilityWeighting
-        │   ├── contraintes.py             # Constraints (plafonnement des poids)
+        │   ├── constraints.py             # Constraints (plafonnement des poids)
         │   └── strategy.py                # Strategy (composition et calcul des poids cibles à J-1)
         ├── backtest/
         │   ├── backtest.py                # Backtest, run_backtest, FREQUENCIES
@@ -300,7 +300,7 @@ Toutes les pondérations héritent de la classe abstraite `Weighting` et implém
 | `MarketCapWeighting` | — | Proportionnelle à la market cap à $J-1$ : $w_i = \frac{\text{MC}_i}{\sum_j \text{MC}_j}$. | `MarketCapHistoryError` si une market cap manque pour un actif sélectionné. |
 | `InverseVolatilityWeighting` | `lookback: int = 30` | Inversement proportionnelle à la volatilité des rendements quotidiens sur `lookback` jours : $w_i = \frac{1 / \sigma_i}{\sum_j (1 / \sigma_j)}$. | `MissingDataError` si historique incomplet ou volatilité nulle. |
 
-### 6.3. Contraintes (`strategy/contraintes.py`)
+### 6.3. Contraintes (`strategy/constraints.py`)
 
 La dataclass `Constraints` applique des contraintes post-pondération :
 
