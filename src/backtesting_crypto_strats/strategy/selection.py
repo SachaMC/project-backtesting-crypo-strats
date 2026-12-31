@@ -42,3 +42,13 @@ class TopMomentum(Selector):
             raise MissingDataError("Aucun actif avec un historique suffisant.")
         momentum = window.iloc[-1] / window.iloc[0] - 1
         return list(momentum.nlargest(self.n_assets).index)
+
+@dataclass
+class LowVolatilitySelector(Selector):
+    n_assets: int = 10
+    lookback: int = 30
+
+    def select(self, prices: pd.DataFrame, caps: pd.DataFrame) -> list[str]:
+        window = prices.iloc[-self.lookback:].dropna(axis=1)
+        vol = window.pct_change().iloc[1:].std()
+        return list(vol.nsmallest(self.n_assets).index)
