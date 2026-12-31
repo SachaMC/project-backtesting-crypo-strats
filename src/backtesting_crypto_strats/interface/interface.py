@@ -807,7 +807,7 @@ def _render_backtest_results(result: BacktestResult) -> None:
         drawdown = (track / track.cummax() - 1.0).rename("Drawdown")
         st.area_chart(drawdown)
 
-    # Allocation : derniers poids actifs + évolution quotidienne
+    # Allocation : derniers poids actifs
     st.markdown("#### Allocation du portefeuille")
     last_weights = result.daily_weights.iloc[-1]
     active_weights = last_weights[last_weights > 0].sort_values(ascending=False)
@@ -825,11 +825,6 @@ def _render_backtest_results(result: BacktestResult) -> None:
         st.markdown("##### Répartition finale")
         if not active_weights.empty:
             st.bar_chart(active_weights.rename("Poids"))
-
-    held_cols = [c for c in result.daily_weights.columns if (result.daily_weights[c] > 0).any()]
-    if held_cols:
-        st.markdown("##### Évolution des poids quotidiens")
-        st.area_chart(result.daily_weights[held_cols])
 
     # Détails tabulaires
     with st.expander("Détails : poids cibles, poids quotidiens, turnovers et résumé texte"):
