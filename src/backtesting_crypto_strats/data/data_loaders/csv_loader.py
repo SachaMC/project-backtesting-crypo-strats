@@ -88,10 +88,6 @@ class CSVLoader(DataLoader):
             df = self._read(f, index_col=0, parse_dates=True)
             prices = df if prices is None else prices.combine_first(df)
 
-        # le cache est enregistré par symbole Binance : on revient aux coin_id
-        universe = pd.concat([self._read(f) for f in self._files("universe")])
-        prices = prices.rename(columns=dict(zip(universe["binance_symbol"], universe["coin_id"])))
-
         missing = [c for c in coin_ids if c not in prices.columns]
         if missing:
             raise MissingDataError(f"Pas de prix pour : {missing}")
