@@ -41,7 +41,9 @@ class BinanceData(APIData):
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.cache_path = self.cache_dir / "historical_prices.csv"
+        self.mapping_path = self.cache_dir / "mapping.csv"
         self._cache = self._load_cache_file()
+        self._mapping: dict[str, str] | None = None
 
         self._call = rate_limit(self.call_per_min)(self._raw_call)
         self._rejected: set[str] = set()
@@ -70,17 +72,48 @@ class BinanceData(APIData):
         return start, end
 
     @staticmethod
-    def _validate_inputs(tickers: list[str]) -> list[str]:
-        if not isinstance(tickers, (list, tuple)) or not tickers:
-            raise ValueError("tickers doit être une liste non vide de symboles.")
+    def _validate_inputs(coin_ids: list[str]) -> list[str]:
+        if not isinstance(coin_ids, (list, tuple)) or not coin_ids:
+            raise ValueError("coin_ids doit être une liste non vide de coin_id.")
         cleaned = []
-        for t in tickers:
-            if not isinstance(t, str) or not t.strip():
-                raise ValueError("Chaque ticker doit être une chaîne non vide.")
-            symbol = t.strip().upper()
-            if symbol not in cleaned:
-                cleaned.append(symbol)
+        for cid in coin_ids:
+            if not isinstance(cid, str) or not cid.strip():
+                raise ValueError("Chaque coin_id doit être une chaîne non vide.")
+            coin_id = cid.strip().lower()
+            if coin_id not in cleaned:
+                cleaned.append(coin_id)
         return cleaned
+
+    def _load_mapping(self) -> dict[str, str]:
+        """Charge le mapping coin_id -> binance_symbol depuis mapping.csv."""
+        if not self.mapping_path.exists():
+            raise MissingDataError(f"Fichier de mapping introuvable : {self.mapping_path}")
+        try:
+            df = pd.read_csv(self.mapping_path)
+        except (OSError, ValueError) as exc:
+            raise DataSourceError(f"Lecture impossible de {self.mapping_path} : {exc}") from exc
+        if "coin_id" not in df.columns or "binance_symbol" not in df.columns:
+            raise DataSourceError(
+                f"Colonnes 'coin_id' et 'binance_symbol' attendues dans {self.mapping_path}."
+            )
+        df = df.dropna(subset=["coin_id", "binance_symbol"])
+        return {
+            str(cid).strip().lower(): str(sym).strip().upper()
+            for cid, sym in zip(df["coin_id"], df["binance_symbol"])
+        }
+
+    def _get_ticker(self, coin_id: str) -> str:
+        """Retourne le ticker Binance (symbol) associé à un coin_id."""
+        if self._mapping is None:
+            self._mapping = self._load_mapping()
+        ticker = self._mapping.get(coin_id)
+        if ticker is None:
+            # Recharge une fois au cas où mapping.csv aurait été mis à jour depuis l'initialisation
+            self._mapping = self._load_mapping()
+            ticker = self._mapping.get(coin_id)
+        if ticker is None:
+            raise MissingDataError(f"Aucun ticker Binance trouvé dans le mapping pour {coin_id}.")
+        return ticker
 
     # ------------------------------------------------------------- cache
     def _store_prices(self, data: pd.Series | pd.DataFrame) -> None:
@@ -105,18 +138,19 @@ class BinanceData(APIData):
     # -------------------------------------------------------------- prix
     def fetch_price_history(
         self,
-        symbol: str,
+        coin_id: str,
         start_date: datetime | str | pd.Timestamp,
         end_date: datetime | str | pd.Timestamp | None = None,
     ) -> pd.Series:
-        """Récupère les prix de clôture quotidiens Binance d'un symbole (1 appel logique)."""
-        symbol = symbol.strip().upper()
+        """Récupère les prix de clôture quotidiens Binance d'un coin_id (1 appel logique)."""
+        coin_id = coin_id.strip().lower()
+        ticker = self._get_ticker(coin_id)
         start, end = self._resolve_bounds(start_date, end_date)
 
         try:
             klines = self._safe_call(
                 "get_historical_klines",
-                symbol=symbol,
+                symbol=ticker,
                 interval=Client.KLINE_INTERVAL_1DAY,
                 start_str=_to_ms(start),
                 end_str=_to_ms(end),
@@ -129,24 +163,24 @@ class BinanceData(APIData):
                 if cause.status_code in (418, 429) or cause.code == -1003:
                     raise APIRateLimitError(f"Limite d'appels Binance dépassée : {cause}") from cause
                 if cause.code == -1121:
-                    raise MissingDataError(f"Symbole Binance inconnu : {symbol}") from cause
+                    raise MissingDataError(f"Ticker Binance inconnu pour {coin_id} : {ticker}") from cause
             raise
 
         if not klines:
-            raise MissingDataError(f"Aucun prix Binance pour {symbol}.")
+            raise MissingDataError(f"Aucun prix Binance pour {coin_id} ({ticker}).")
 
         dates = pd.to_datetime([k[0] for k in klines], unit="ms").normalize()
         closes = [float(k[4]) for k in klines]
-        s = pd.Series(closes, index=pd.DatetimeIndex(dates, name="date"), name=symbol)
+        s = pd.Series(closes, index=pd.DatetimeIndex(dates, name="date"), name=coin_id)
         s = s[~s.index.duplicated(keep="last")].sort_index()
         s = s[s.index <= _yesterday()]  # le jour en cours est incomplet
         if s.empty:
-            raise MissingDataError(f"Aucun prix clôturé Binance pour {symbol}.")
+            raise MissingDataError(f"Aucun prix clôturé Binance pour {coin_id} ({ticker}).")
         return s
 
     @staticmethod
     def _missing_ranges(old: pd.Series | None, start: pd.Timestamp, end: pd.Timestamp) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
-        """Intervalles [début, fin] absents du cache pour un symbole."""
+        """Intervalles [début, fin] absents du cache pour un actif."""
         if old is None:
             return [(start, end)]
         ranges = []
@@ -156,21 +190,19 @@ class BinanceData(APIData):
             ranges.append((old.index.max(), end))
         return ranges
 
-    def _update_symbol(
-        self, symbol: str, start: pd.Timestamp, end: pd.Timestamp
-    ) -> pd.Series | None:
-        if symbol in self._rejected:
+    def _update_coin(self, coin_id: str, start: pd.Timestamp, end: pd.Timestamp) -> pd.Series | None:
+        if coin_id in self._rejected:
             return None
-        old = self._load_cached_series(symbol)
+        old = self._load_cached_series(coin_id)
         full = old
 
         for r_start, r_end in self._missing_ranges(old, start, end):
             try:
-                new = self.fetch_price_history(symbol, r_start, r_end)
+                new = self.fetch_price_history(coin_id, r_start, r_end)
             except MissingDataError as exc:
-                logger.warning("%s écarté : %s", symbol, exc)
+                logger.warning("%s écarté : %s", coin_id, exc)
                 if full is None:
-                    self._rejected.add(symbol)
+                    self._rejected.add(coin_id)
                     return None
                 continue
             full = new if full is None else full.combine_first(new)
@@ -182,18 +214,18 @@ class BinanceData(APIData):
         return sliced if not sliced.empty else None
 
     def get_historical_prices(self,
-                              tickers: list[str],
+                              coin_ids: list[str],
                               start_date: datetime | str | pd.Timestamp,
                               end_date: datetime | str | pd.Timestamp | None = None,
                               ) -> pd.DataFrame:
-        """Retourne les prix de clôture quotidiens (index = date, colonnes = actifs) sans écrire sur le disque."""
-        symbols = self._validate_inputs(tickers)
+        """Retourne les prix de clôture quotidiens (index = date, colonnes = coin_id) sans écrire sur le disque."""
+        coin_ids = self._validate_inputs(coin_ids)
         start, end = self._resolve_bounds(start_date, end_date)
 
         series = []
-        for i, symbol in enumerate(symbols, 1):
-            logger.info("Prix %d/%d : %s", i, len(symbols), symbol)
-            s = self._update_symbol(symbol, start, end)
+        for i, coin_id in enumerate(coin_ids, 1):
+            logger.info("Prix %d/%d : %s", i, len(coin_ids), coin_id)
+            s = self._update_coin(coin_id, start, end)
             if s is not None:
                 series.append(s)
 

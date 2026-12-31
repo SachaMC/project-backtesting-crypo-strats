@@ -103,6 +103,7 @@ class CoinGeckoData(APIData):
 
         df["binance_symbol"] = df["base"] + df["target"]
         self._tickers = df[["coin_id", "base", "binance_symbol", "volume_usd"]].reset_index(drop=True)
+        self._tickers.to_csv(self.cache_dir /"mapping.csv")
         return self._tickers
 
     # ------------------------------------------------------------- thèmes

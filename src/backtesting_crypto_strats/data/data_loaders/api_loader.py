@@ -46,22 +46,37 @@ class APILoader(DataLoader):
     # --------------------------------------------------------- interface
     def get_universe(self) -> pd.DataFrame:
         """Actifs avec market caps ET prix complets sur les mêmes dates."""
-        return self._with_full_prices(self.coingecko.get_universe())
+        return self._build_universe(self.coingecko.get_universe())["universe"]
 
-    def get_theme_universe(self, category_id: str | None = None) -> pd.DataFrame:
+    def get_theme_universe(self, theme: str | None = None) -> pd.DataFrame:
         """Même filtre, en ne téléchargeant que les membres du thème."""
-        return self._with_full_prices(self.coingecko.get_theme_universe(category_id))
+        return self._build_universe(self.coingecko.get_theme_universe(theme))["universe"]
 
-    def _with_full_prices(self, universe: pd.DataFrame) -> pd.DataFrame:
-        dates = self.coingecko.get_market_caps(universe["coin_id"].tolist()).index
-        prices = self.binance.get_historical_prices(
-            universe["binance_symbol"].tolist(), dates.min(), dates.max())
-        self.binance.save_prices(prices)
-        full = prices.reindex(dates).notna().all()  # aucun jour manquant
-        result = universe[universe["binance_symbol"].isin(full[full].index)]
-        if result.empty:
+    def _build_universe(self,
+                        cg_universe: pd.DataFrame,
+                        start_date: datetime | None = None) -> dict[str, pd.DataFrame]:
+        """Charge market caps et prix une seule fois et filtre les actifs complets."""
+        market_caps = self.coingecko.get_market_caps(cg_universe["coin_id"].tolist())
+        dates = market_caps.index
+        price_start = min(dates.min(), start_date) if start_date is not None else dates.min()
+
+        historical_prices = self.get_historical_prices(
+            cg_universe["coin_id"].tolist(), price_start, dates.max()
+        )
+        full = historical_prices.reindex(dates).notna().all()
+        universe = cg_universe[cg_universe["coin_id"].isin(full[full].index)].reset_index(drop=True)
+        if universe.empty:
             raise MissingDataError("Aucun actif avec un historique de prix complet.")
-        return result.reset_index(drop=True)
+
+        market_caps = market_caps[universe["coin_id"].tolist()]
+        historical_prices = historical_prices[universe["coin_id"].tolist()]
+        dico = {
+            "universe": universe,
+            "market_caps": market_caps,
+            "historical_prices": historical_prices,
+        }
+        return dico
+
 
 
     def get_categories(self) -> pd.DataFrame:
@@ -82,10 +97,8 @@ class APILoader(DataLoader):
                               end: datetime | None = None,
                               ) -> pd.DataFrame:
         """Prix de clôture quotidiens Binance. Index = date, colonnes = coin_id."""
-        tickers = self.coingecko.fetch_binance_tickers()
-        symbols = tickers.set_index("coin_id")["binance_symbol"].reindex(coin_ids).dropna()
-        prices = self.binance.get_historical_prices(symbols.tolist(), start, end)
-        return prices.rename(columns={symbol: coin for coin, symbol in symbols.items()})
+        self.coingecko.fetch_binance_tickers()
+        return self.binance.get_historical_prices(coin_ids, start, end)
 
     # ------------------------------------------------------------- export
 
@@ -98,19 +111,18 @@ class APILoader(DataLoader):
         """Exporte toutes les datas issues de coingecko et binance au format CSV."""
         if self.cache_dir is None:
             raise ValueError("cache_dir n'a pas été défini")
+        dico = self._build_universe(self.coingecko.get_universe())
 
-        universe = self.get_universe()
-        coin_ids = universe["coin_id"].tolist()
+        universe = dico["universe"]
+        categories = self.get_categories()
+        market_caps = dico["market_caps"]
+        historical_prices = dico["historical_prices"]
 
-        start_date = _yesterday() - pd.Timedelta(days=self.binance.DEFAULT_HISTORY_DAYS)
-        end_date = _yesterday()
-        prices = self.get_historical_prices(coin_ids, start_date, end_date)
 
         dico_paths = {
             "universe": self.save_csv(universe, f"universe"),
-            "categories": self.save_csv(self.get_categories(), "categories"),
-            "market_caps": self.save_csv(self.get_market_caps(coin_ids), f"market_caps", index=True),
-            "historical_prices": self.binance.save_prices(prices),
+            "categories": self.save_csv(categories, "categories"),
+            "market_caps": self.save_csv(market_caps, f"market_caps", index=True),
+            "historical_prices": self.binance.save_prices(historical_prices),
         }
-
         return dico_paths
