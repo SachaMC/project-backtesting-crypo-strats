@@ -16,6 +16,7 @@ class Strategy:
     constraints: Constraints = field(default_factory=Constraints)
 
     def target_weights(self, prices: pd.DataFrame, caps: pd.DataFrame, date) -> pd.Series:
+        """Calcule les poids cibles à la date donnée en utilisant uniquement les données jusqu'à J-1."""
         prices = past_data(prices, date)
         caps = past_data(caps, date)
         assets = self.selector.select(prices, caps)

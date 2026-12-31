@@ -33,7 +33,7 @@ class BinanceData(APIData):
                  api_secret: str | None = None,
                  calls_per_min: int = 60,
                  ) -> None:
-
+        """Initialise la source Binance, son cache local et sa limite de requêtes."""
         self._api_key = api_key
         self._api_secret = api_secret
         self.call_per_min = calls_per_min
@@ -64,7 +64,7 @@ class BinanceData(APIData):
     def _resolve_bounds(cls, start_date: datetime | str | pd.Timestamp,
                         end_date: datetime | str | pd.Timestamp | None,
                         ) -> tuple[pd.Timestamp, pd.Timestamp]:
-
+        """Normalise et valide les bornes temporelles [start, end] (fin par défaut à hier)."""
         start = _to_timestamp(start_date, normalize=True)
         end = _yesterday() if end_date is None else _to_timestamp(end_date, normalize=True)
         if end < start:
@@ -73,6 +73,7 @@ class BinanceData(APIData):
 
     @staticmethod
     def _validate_inputs(coin_ids: list[str]) -> list[str]:
+        """Vérifie, nettoie en minuscules et déduplique la liste des coin_id demandés."""
         if not isinstance(coin_ids, (list, tuple)) or not coin_ids:
             raise ValueError("coin_ids doit être une liste non vide de coin_id.")
         cleaned = []
@@ -191,6 +192,7 @@ class BinanceData(APIData):
         return ranges
 
     def _update_coin(self, coin_id: str, start: pd.Timestamp, end: pd.Timestamp) -> pd.Series | None:
+        """Complète en mémoire les plages de prix manquantes d'un actif sur [start, end]."""
         if coin_id in self._rejected:
             return None
         old = self._load_cached_series(coin_id)

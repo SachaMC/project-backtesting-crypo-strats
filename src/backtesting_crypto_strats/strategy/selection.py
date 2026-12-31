@@ -11,6 +11,7 @@ from src.backtesting_crypto_strats.exceptions import MarketCapHistoryError, Miss
 class Selector(ABC):
     @abstractmethod
     def select(self, prices: pd.DataFrame, caps: pd.DataFrame) -> list[str]:
+        """Retourne la liste des coin_id sélectionnés à partir des données passées."""
         pass
 
 
@@ -19,6 +20,7 @@ class TopMarketCap(Selector):
     n_assets: int = 10
 
     def select(self, prices, caps):
+        """Retient les n_assets plus grandes market caps à J-1 parmi les actifs cotés."""
         # on écarte les actifs sans prix à J-1
         tradable = prices.iloc[-1].dropna().index
         last = caps.iloc[-1].dropna()
@@ -34,6 +36,7 @@ class TopMomentum(Selector):
     lookback: int = 30
 
     def select(self, prices, caps):  # caps inutilisé ici
+        """Retient les n_assets actifs au plus fort rendement cumulé sur la fenêtre lookback."""
         window = prices.iloc[-self.lookback:]
         if len(window) < self.lookback:
             raise MissingDataError(f"Il faut {self.lookback} jours de prix.")
@@ -49,6 +52,7 @@ class LowVolatilitySelector(Selector):
     lookback: int = 30
 
     def select(self, prices: pd.DataFrame, caps: pd.DataFrame) -> list[str]:
+        """Retient les n_assets actifs à l'écart-type des rendements le plus faible sur lookback."""
         window = prices.iloc[-self.lookback:].dropna(axis=1)
         vol = window.pct_change().iloc[1:].std()
         return list(vol.nsmallest(self.n_assets).index)

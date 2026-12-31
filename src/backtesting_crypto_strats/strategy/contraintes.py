@@ -12,6 +12,7 @@ class Constraints:
 
     def apply_cap_weight(self, weights: pd.Series, weighting: Weighting | None = None,
                          prices: pd.DataFrame | None = None, caps: pd.DataFrame | None = None) -> pd.Series:
+        """Plafonne itérativement chaque poids à cap_weight et redistribue l'excédent sur les actifs restants."""
         eps = 1e-9
         weights = weights.copy()
         if self.cap_weight is None:
