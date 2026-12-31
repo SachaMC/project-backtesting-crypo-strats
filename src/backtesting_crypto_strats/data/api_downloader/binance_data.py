@@ -200,24 +200,3 @@ class BinanceData(APIData):
         if not series:
             raise MissingDataError("Aucun historique de prix récupéré.")
         return pd.concat(series, axis=1).sort_index()
-
-    # ------------------------------------------------------------- export
-    def fetch_and_save_all(
-                        self,
-                        tickers: list[str],
-                        start_date: datetime | str | pd.Timestamp | None = None,
-                        end_date: datetime | str | pd.Timestamp | None = None,
-                    ) -> Path:
-        """Récupère les historiques de prix quotidiens de `tickers` et met à jour historical_prices.csv."""
-        if start_date is None:
-            start_date = _yesterday() - pd.Timedelta(days=self.DEFAULT_HISTORY_DAYS)
-        prices = self.get_historical_prices(tickers, start_date, end_date)
-        return self.save_prices(prices)
-
-
-if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    loader = BinanceData()
-    ticker_path = "/Users/sachamace/Documents/#ECOLE/DAUPHINE/#M2 IEF/S1/Python POO/project-backtesting-crypo-strats/data_cache/universe.csv"
-    path = loader.fetch_and_save_all(tickers=pd.read_csv(ticker_path)["binance_symbol"].tolist())
-    print(f"Sauvegardé -> {path}")
