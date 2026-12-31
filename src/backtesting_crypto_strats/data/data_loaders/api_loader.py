@@ -25,7 +25,7 @@ class APILoader(DataLoader):
         binance_api_secret: str | None = None,
         binance_calls_per_min: int = 60,
         ):
-
+        """Initialise les clients CoinGecko et Binance partageant le même dossier de cache."""
         cg_kwargs = {"quote": quote, "api_key": coingecko_api_key}
         bn_kwargs = {"api_key": binance_api_key,
                      "api_secret": binance_api_secret,
@@ -103,12 +103,34 @@ class APILoader(DataLoader):
     # ------------------------------------------------------------- export
 
     def save_csv(self, df: pd.DataFrame, name: str, index: bool = False) -> Path:
+        """Enregistre un DataFrame au format CSV dans cache_dir sous le nom `<name>.csv`."""
         path = self.cache_dir / f"{name}.csv"
         df.to_csv(path, index=index)
         return path
 
-    def update_csv(self) -> dict[str, Path]:
-        """Exporte toutes les datas issues de coingecko et binance au format CSV."""
+    def update_themes_csv(self, themes: list[str]) -> dict[str, Path]:
+        """Exporte uniquement les fichiers theme_members_<category_id>.csv pour les thèmes choisis."""
+        if self.cache_dir is None:
+            raise ValueError("cache_dir n'a pas été défini")
+        cleaned = list(dict.fromkeys(t.strip() for t in themes if isinstance(t, str) and t.strip()))
+        if not cleaned:
+            raise ValueError("La liste 'themes' doit contenir au moins un category_id.")
+
+        if not (self.cache_dir / "categories.csv").exists():
+            self.save_csv(self.get_categories(), "categories")
+
+        dico_paths: dict[str, Path] = {}
+        for category_id in cleaned:
+            members = self.get_theme_members(category_id)
+            dico_paths[category_id] = self.save_csv(members, f"theme_members_{category_id}")
+        return dico_paths
+
+    def update_csv(self, themes: list[str] | None = None) -> dict[str, Path]:
+        """Exporte toutes les datas issues de coingecko et binance au format CSV.
+
+        Si `themes` est fourni, exporte également les fichiers `theme_members_<category_id>.csv`
+        correspondants dans `cache_dir`.
+        """
         if self.cache_dir is None:
             raise ValueError("cache_dir n'a pas été défini")
         dico = self._build_universe(self.coingecko.get_universe())
@@ -118,11 +140,16 @@ class APILoader(DataLoader):
         market_caps = dico["market_caps"]
         historical_prices = dico["historical_prices"]
 
-
         dico_paths = {
-            "universe": self.save_csv(universe, f"universe"),
+            "universe": self.save_csv(universe, "universe"),
             "categories": self.save_csv(categories, "categories"),
-            "market_caps": self.save_csv(market_caps, f"market_caps", index=True),
+            "market_caps": self.save_csv(market_caps, "market_caps", index=True),
             "historical_prices": self.binance.save_prices(historical_prices),
         }
+
+        if themes:
+            theme_paths = self.update_themes_csv(themes)
+            for category_id, path in theme_paths.items():
+                dico_paths[f"theme_members_{category_id}"] = path
+
         return dico_paths
