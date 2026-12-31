@@ -19,6 +19,15 @@ class BacktestResult:
     risk_free_rate: float = 0.0
     turnovers: pd.Series | None = None
 
+    def rebased_track_record(self, base: float = 100.0) -> pd.Series:
+        """Retourne le track record rebasé à `base` (par défaut 100) à la date de départ."""
+        if base <= 0:
+            raise ValueError("La base de rebasage doit être strictement positive.")
+        if self.track_record.empty or self.track_record.iloc[0] == 0:
+            raise ValueError("Impossible de rebaser un track record vide ou nul au départ.")
+        name = "track_record_base_100" if base == 100.0 else f"track_record_base_{base:g}"
+        return (self.track_record / self.track_record.iloc[0] * base).rename(name)
+
     def average_turnover(self) -> float:
         """Calcule le turnover moyen par rebalancement (part du portefeuille renouvelée)."""
         if self.turnovers is not None:
@@ -75,6 +84,11 @@ class BacktestResult:
         lines = [
             f"Backtest du {values.index[0].date()} au {values.index[-1].date()}",
             f"Valeur : {values.iloc[0]:.2f} -> {values.iloc[-1]:.2f}",
+        ]
+        if values.iloc[0] != 100.0:
+            rebased = self.rebased_track_record(100.0)
+            lines.append(f"Base 100 : {rebased.iloc[0]:.2f} -> {rebased.iloc[-1]:.2f}")
+        lines += [
             f"Rebalancements : {len(self.target_weights)}",
             "-" * 38,
         ]

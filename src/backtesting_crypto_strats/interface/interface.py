@@ -775,11 +775,13 @@ def _render_backtest_results(result: BacktestResult) -> None:
     """Affiche les métriques, graphiques, tableaux de poids et exports d'un BacktestResult."""
     metrics = result.metrics()
     track = result.track_record
+    rebased_track = result.rebased_track_record(100.0)
 
     st.markdown("### Résultats du backtest")
     st.caption(
         f"Période : **{track.index[0].date()}** → **{track.index[-1].date()}** | "
         f"Valeur : **{track.iloc[0]:.2f}** → **{track.iloc[-1]:.2f}** | "
+        f"Base 100 : **100.00** → **{rebased_track.iloc[-1]:.2f}** | "
         f"Rebalancements : **{len(result.target_weights)}**"
     )
 
@@ -800,12 +802,37 @@ def _render_backtest_results(result: BacktestResult) -> None:
     # Courbes de performance et drawdown
     col_chart1, col_chart2 = st.columns(2)
     with col_chart1:
-        st.markdown("#### Track record (valeur du portefeuille)")
-        st.line_chart(track.rename("Valeur du portefeuille"))
+        st.markdown("#### Track record")
+        track_mode = st.segmented_control(
+            "Affichage du track record",
+            options=["Base 100", "Valeur du portefeuille"],
+            default="Base 100",
+            label_visibility="collapsed",
+            key="bt_track_display_mode",
+        )
+        if track_mode == "Valeur du portefeuille":
+            st.line_chart(
+                track.rename("Valeur du portefeuille"),
+                alt=(
+                    f"Évolution de la valeur du portefeuille de {track.iloc[0]:.2f} "
+                    f"à {track.iloc[-1]:.2f}"
+                ),
+            )
+        else:
+            st.line_chart(
+                rebased_track.rename("Track record (base 100)"),
+                alt=(
+                    f"Évolution du track record rebasé à 100, terminant à "
+                    f"{rebased_track.iloc[-1]:.2f}"
+                ),
+            )
     with col_chart2:
         st.markdown("#### Drawdown")
         drawdown = (track / track.cummax() - 1.0).rename("Drawdown")
-        st.area_chart(drawdown)
+        st.area_chart(
+            drawdown,
+            alt=f"Évolution du drawdown quotidien, minimum à {metrics['max_drawdown']:.2%}",
+        )
 
     # Allocation : derniers poids actifs
     st.markdown("#### Allocation du portefeuille")
@@ -827,10 +854,24 @@ def _render_backtest_results(result: BacktestResult) -> None:
             st.bar_chart(active_weights.rename("Poids"))
 
     # Détails tabulaires
-    with st.expander("Détails : poids cibles, poids quotidiens, turnovers et résumé texte"):
-        sub_t1, sub_t2, sub_t3, sub_t4 = st.tabs(
-            ["Poids cibles (rebalancements)", "Poids quotidiens", "Turnovers", "Résumé texte"]
+    with st.expander("Détails : track record, poids cibles, poids quotidiens, turnovers et résumé texte"):
+        sub_t0, sub_t1, sub_t2, sub_t3, sub_t4 = st.tabs(
+            [
+                "Track record",
+                "Poids cibles (rebalancements)",
+                "Poids quotidiens",
+                "Turnovers",
+                "Résumé texte",
+            ]
         )
+        with sub_t0:
+            track_table = pd.DataFrame(
+                {
+                    "Valeur du portefeuille": track,
+                    "Track record (base 100)": rebased_track,
+                }
+            )
+            st.dataframe(track_table)
         with sub_t1:
             st.dataframe(result.target_weights)
         with sub_t2:
@@ -847,29 +888,36 @@ def _render_backtest_results(result: BacktestResult) -> None:
     # Exports CSV
     st.divider()
     st.markdown("#### Export des résultats (CSV)")
-    dl_cols = st.columns(4)
+    dl_cols = st.columns(5)
     dl_cols[0].download_button(
+        "Télécharger track_record_base_100.csv",
+        data=rebased_track.to_csv(index_label="date").encode("utf-8"),
+        file_name="track_record_base_100.csv",
+        mime="text/csv",
+        width="stretch",
+    )
+    dl_cols[1].download_button(
         "Télécharger track_record.csv",
         data=result.track_record.to_csv(index_label="date").encode("utf-8"),
         file_name="track_record.csv",
         mime="text/csv",
         width="stretch",
     )
-    dl_cols[1].download_button(
+    dl_cols[2].download_button(
         "Télécharger metrics.csv",
         data=metrics.to_csv(index_label="metrique").encode("utf-8"),
         file_name="metrics.csv",
         mime="text/csv",
         width="stretch",
     )
-    dl_cols[2].download_button(
+    dl_cols[3].download_button(
         "Télécharger target_weights.csv",
         data=result.target_weights.to_csv(index_label="date").encode("utf-8"),
         file_name="target_weights.csv",
         mime="text/csv",
         width="stretch",
     )
-    dl_cols[3].download_button(
+    dl_cols[4].download_button(
         "Télécharger daily_weights.csv",
         data=result.daily_weights.to_csv(index_label="date").encode("utf-8"),
         file_name="daily_weights.csv",

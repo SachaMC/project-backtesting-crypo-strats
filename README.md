@@ -388,6 +388,7 @@ Le point d'entrée recommandé est la fonction `run_backtest(config: dict) -> Ba
 
 #### Méthodes principales
 
+- **`result.rebased_track_record(base=100.0) -> pd.Series`** : retourne le track record rebasé à `base` (par défaut `100.0`) quelle que soit la valeur initiale configurée.
 - **`result.metrics() -> pd.Series`** : calcule et renvoie les indicateurs clés (base 365 jours/an) :
   - `rendement_total` : $\frac{V_{\text{fin}}}{V_{\text{début}}} - 1$
   - `rendement_annualise` : $(1 + R_{\text{total}})^{365 / N} - 1$

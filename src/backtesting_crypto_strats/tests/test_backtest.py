@@ -456,3 +456,33 @@ class TestBacktestResult:
         assert "Derniers poids :" in text
         # ethereum (58%) doit apparaître avant bitcoin (42%)
         assert text.index("ethereum") < text.index("bitcoin")
+
+    def test_rebased_track_record_from_arbitrary_initial_value(self):
+        """Vérifie que rebased_track_record rebase correctement un track record à 100 (ou à une base donnée)."""
+        res = self._sample_result()
+        res.track_record = res.track_record * 25.0  # démarre à 2500.0, finit à 3000.0
+
+        rebased = res.rebased_track_record()
+        assert rebased.name == "track_record_base_100"
+        assert rebased.iloc[0] == pytest.approx(100.0)
+        assert rebased.iloc[-1] == pytest.approx(120.0)
+        pd.testing.assert_index_equal(rebased.index, res.track_record.index)
+
+        rebased_1000 = res.rebased_track_record(base=1000.0)
+        assert rebased_1000.name == "track_record_base_1000"
+        assert rebased_1000.iloc[0] == pytest.approx(1000.0)
+        assert rebased_1000.iloc[-1] == pytest.approx(1200.0)
+
+        assert "Base 100 : 100.00 -> 120.00" in repr(res)
+
+    def test_rebased_track_record_error_cases(self):
+        """Vérifie que rebased_track_record rejette une base <= 0 ou un track record vide/nul au départ."""
+        res = self._sample_result()
+        with pytest.raises(ValueError, match="strictement positive"):
+            res.rebased_track_record(base=0.0)
+        with pytest.raises(ValueError, match="strictement positive"):
+            res.rebased_track_record(base=-10.0)
+
+        res.track_record = pd.Series(dtype=float)
+        with pytest.raises(ValueError, match="vide ou nul"):
+            res.rebased_track_record()
