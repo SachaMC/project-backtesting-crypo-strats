@@ -12,7 +12,7 @@ from src.backtesting_crypto_strats.backtest.backtest import Backtest, FREQUENCIE
 from src.backtesting_crypto_strats.backtest.result import BacktestResult, DAYS_PER_YEAR
 from src.backtesting_crypto_strats.data.data_loaders.csv_loader import CSVLoader
 from src.backtesting_crypto_strats.exceptions import MarketCapHistoryError, MissingDataError
-from src.backtesting_crypto_strats.strategy.contraintes import Constraints
+from src.backtesting_crypto_strats.strategy.constraints import Constraints
 from src.backtesting_crypto_strats.strategy.selection import (
     LowVolatilitySelector,
     TopMarketCap,

@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from src.backtesting_crypto_strats.strategy.contraintes import Constraints
+from src.backtesting_crypto_strats.strategy.constraints import Constraints
 from src.backtesting_crypto_strats.strategy.selection import Selector
 from src.backtesting_crypto_strats.strategy.weighting import Weighting
 from src.backtesting_crypto_strats.utils import past_data

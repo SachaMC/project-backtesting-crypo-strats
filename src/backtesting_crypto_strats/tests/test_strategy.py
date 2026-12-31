@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from src.backtesting_crypto_strats.exceptions import MarketCapHistoryError, MissingDataError
-from src.backtesting_crypto_strats.strategy.contraintes import Constraints
+from src.backtesting_crypto_strats.strategy.constraints import Constraints
 from src.backtesting_crypto_strats.strategy.selection import (
     LowVolatilitySelector,
     Selector,

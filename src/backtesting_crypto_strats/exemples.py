@@ -31,7 +31,7 @@ from src.backtesting_crypto_strats.backtest.backtest import run_backtest
 from src.backtesting_crypto_strats.data.data_loaders.api_loader import APILoader
 from src.backtesting_crypto_strats.data.data_loaders.csv_loader import CSVLoader
 from src.backtesting_crypto_strats.data.data_loaders.data_loader import DataLoader
-from src.backtesting_crypto_strats.strategy.contraintes import Constraints
+from src.backtesting_crypto_strats.strategy.constraints import Constraints
 from src.backtesting_crypto_strats.strategy.selection import (
     LowVolatilitySelector,
     Selector,
